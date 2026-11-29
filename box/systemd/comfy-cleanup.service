@@ -1,0 +1,7 @@
+[Unit]
+Description=Delete ComfyUI outputs older than 14 days (content-gen downloads its own copy right away)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/find %h/comfy-outputs -type f -mtime +14 -delete
+ExecStart=/usr/bin/find %h/comfy-outputs -mindepth 1 -type d -empty -delete

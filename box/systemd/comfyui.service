@@ -1,0 +1,23 @@
+[Unit]
+Description=ComfyUI (kyuz0 Strix Halo toolbox) on 127.0.0.1:8188
+After=network-online.target
+Conflicts=gufo-qwen.service
+
+[Service]
+ExecStartPre=-/usr/bin/podman rm -f comfyui
+ExecStart=/usr/bin/podman run --rm --init --name comfyui \
+  --device /dev/kfd --device /dev/dri --group-add keep-groups --ipc=host \
+  --security-opt label=disable --security-opt seccomp=unconfined \
+  -e HOME=%h -v %h:%h -p 127.0.0.1:8188:8188 \
+  docker.io/kyuz0/amd-strix-halo-comfyui:latest \
+  bash -c '/opt/set_extra_paths.sh && cd /opt/ComfyUI && exec /opt/venv/bin/python main.py --listen 0.0.0.0 --port 8188 --output-directory %h/comfy-outputs --gpu-only --bf16-vae'
+ExecStop=/usr/bin/podman stop -t 15 comfyui
+# --init (above) passes SIGTERM on to ComfyUI so it stops at once; without it,
+# Python as PID 1 ignored SIGTERM, every stop took 15 s and ended in a SIGKILL
+# that systemd logged as a failure. A kill after the timeout is still not one:
+SuccessExitStatus=137 143
+Restart=on-failure
+RestartSec=20
+
+[Install]
+WantedBy=default.target

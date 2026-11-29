@@ -1,0 +1,139 @@
+# The Strix Halo box
+
+A GMKtec EVO-X3: Ryzen AI Max+ 395 ("Strix Halo", Radeon 8060S iGPU,
+gfx1151), 128 GB of unified LPDDR5X memory, 2 TB SSD, Fedora 45. Everything
+runs in kyuz0's Strix Halo containers
+([strix-halo-toolboxes.com](https://strix-halo-toolboxes.com/)) as **user**
+systemd services. Every server listens only on the box's own `127.0.0.1`,
+and clients reach them through an SSH tunnel, so nothing is exposed to the
+network. To use the box from a PC, see the [README](../README.md) (the
+`strix` command).
+
+The repo's `box/` folder has everything needed to rebuild it:
+
+| Path | What it is |
+|---|---|
+| `box/host-setup.sh` | One-time root setup: kernel memory parameters, performance profile, no-suspend, H.264 encoder |
+| `box/install.sh` | Installs the services and scripts below for your user, pulls the containers, and starts the model downloads |
+| `box/systemd/` | The user services (installed to `~/.config/systemd/user/`) |
+| `box/scripts/llm-switch.sh` | Switches what's loaded: `inkling` / `qwen` / `video` / `status` (installed to `~/strix-setup/`) |
+| `box/scripts/download-*.sh` | Pinned, SHA256-checked model downloads that can be resumed |
+| `box/scripts/bench-llm.py` | Prefill / generation speed benchmark for the LLM server |
+
+## What runs, and what fits
+
+Only 128 GB is available (about 124 GB usable by the GPU), so the box runs
+one of three **modes**. Clients switch with `strix MODE`; on the box itself,
+use `~/strix-setup/llm-switch.sh MODE` (run `status` to see which mode is
+active):
+
+| Mode | Loaded | Memory | Used for |
+|---|---|---|---|
+| `inkling` *(boot default)* | Inkling-2-Mini (Gufo, :18080) + ComfyUI (:8188) with Qwen-Image | ~100 GB at peak | Text + JSON + images, e.g. content-gen |
+| `qwen` | Qwen3.8-Flash-Next (Gufo, :18080) only | ~115 GB | Coding agents (`strix code`, opencode model `strix/Qwen3.8-Flash-Next-UD-Q4_K_XL`) |
+| `video` | ComfyUI only, running LTX-2.3 | peaks ~110 GB | Video clips (content-gen `--animate` switches to it and back by itself) |
+
+Both LLMs serve on the same port, so tunnels and client configs never change.
+A request for a model that isn't loaded gets HTTP 404 `model_not_found`.
+
+| Service | Model / image | Notes |
+|---|---|---|
+| `gufo-inkling` | Inkling-2-Mini UD-Q4_K_XL + DSpark, 131K context | Enabled at boot. Loads in ~5 s |
+| `gufo-qwen` | Qwen3.8-Flash-Next UD-Q4_K_XL + MTP + vision, 262K context | Not enabled at boot. Loads in ~68 s |
+| `comfyui` | `amd-strix-halo-comfyui:latest`; models in `~/comfy-models` | Enabled at boot. Outputs go to `~/comfy-outputs` |
+| `comfy-cleanup.timer` | — | Deletes ComfyUI outputs older than 14 days (clients download their own copies) |
+| `llm-download`, `comfy-download` | — | One-off downloads. They skip themselves once `~/strix-setup/*.done` exists |
+
+## Measured on this box (Nov 2026)
+
+| What | Result |
+|---|---|
+| Inkling-2-Mini: prefill @12K tokens / generation | 2,111 tok/s / 79–88 tok/s (≈58 for creative writing) |
+| Qwen3.8-Flash-Next: prefill @12K / code generation | 1,661 tok/s / ~77 tok/s (43–51 for prose; published: 1,739 / 59) |
+| Qwen-Image 2512 + 4-step Lightning LoRA, 768×1344 | 12–13 s per image warm; 46 s for the first one after a restart |
+| LTX-2.3 22B distilled, image→video with sound, 768×1344 | 4 s clip in 288 s; 8 s clip (longest narration) in 1,372 s — time grows faster than length; peak ~109–110 GB either way |
+| content-gen `story`, 7 scenes, all local | ~3.5 min; ~8 min with `--animate 1` (a 4 s opening scene) |
+
+## Running a client on the box itself
+
+Projects can also run directly on the box (content-gen was tested on Fedora
+45): `http://127.0.0.1:18080/v1` and `:8188` are already local there, so no
+tunnel or `strix` client is needed. Switch modes with
+`~/strix-setup/llm-switch.sh MODE`. For example, content-gen's `.env` on the
+box would use `ANIMATE_BEFORE_CMD=~/strix-setup/llm-switch.sh video` and
+`ANIMATE_AFTER_CMD=~/strix-setup/llm-switch.sh inkling`.
+
+## Rebuilding from scratch
+
+1. Install Fedora (45 tested), create your user, and enable SSH key login.
+2. `sudo bash box/host-setup.sh`, then `sudo reboot`. Check it with
+   `cat /proc/cmdline` (look for `ttm.pages_limit`) and `tuned-adm active`
+   (should say `accelerator-performance`).
+3. `bash box/install.sh`. Downloads total ~265 GB: LLMs 133 GB, image model
+   51 GB, video model 57 GB, containers 23 GB. On a phone hotspot
+   (~3–4 MB/s) that takes about a day; the downloads resume after drops and
+   reboots. Follow progress with `tail -f ~/strix-setup/download-*.log`.
+4. When `~/strix-setup/llm-download.done` and `comfy-download.done` both
+   exist, run `~/strix-setup/llm-switch.sh inkling`.
+
+## Things we learned the hard way
+
+- **`--disable-mmap` (kyuz0's ComfyUI default) runs out of memory next to an LLM.**
+  ComfyUI copied each model into ~49 GB of RAM before the GPU copy, and the
+  kernel killed it while it loaded Qwen-Image beside Inkling. Without the
+  flag, ComfyUI's own memory is 2.3 GB and the first image loads in 46 s
+  instead of 86 s. We saw none of the ">64 GB mmap is slow" problem with
+  these models.
+- **`--cache-none --disable-smart-memory` (also kyuz0 defaults) reload ~48 GB for every image**:
+  81 s per image instead of 13 s. We removed both.
+- **kyuz0's Qwen-Image 4-step workflow loads the *Edit* model's Lightning LoRA.**
+  content-gen builds its own graph that uses
+  `Qwen-Image-2512-Lightning-4steps-V1.0-bf16`.
+- **Qwen-Image paints any text it's given.** "Name: personality" text in prompts
+  came out as garbled captions, so content-gen's scene prompts carry only
+  visual appearance.
+- **Wi-Fi power saving dropped half the packets.** On the box's MediaTek
+  MT7925 (`mt7925e`), with power saving on (NetworkManager's default), the box
+  lost 40–51% of packets even at full signal (-47 dBm), while the laptop on
+  the same hotspot lost none. Tunnels died every ~2 minutes and mode switches
+  took 105 s instead of ~7. With power saving off (step 7 of `host-setup.sh`),
+  loss is 0% and latency dropped from 73 ms to 7 ms. If tunnels keep dropping,
+  check this first: `iw dev wlp99s0 get power_save`.
+- **ComfyUI ignored SIGTERM.** Python ran as the container's first process, so
+  each stop waited 15 s for a SIGKILL that systemd logged as a failure. Fixed
+  with podman's `--init` (now 0.2 s).
+- **Hugging Face xet downloads stall on a hotspot** (124 connections, nothing
+  written to disk). All download scripts set `HF_HUB_DISABLE_XET=1` and
+  download with plain sequential HTTP instead.
+- **Fedora's tuned-ppd resets the performance profile at every boot.** The real
+  setting is `/etc/tuned/ppd_base_profile`; `host-setup.sh` sets it.
+- **Fedora's ffmpeg can't encode H.264 out of the box**: there's no libx264, and
+  `noopenh264` is a stub. `host-setup.sh` swaps in Cisco's `openh264`.
+  content-gen test-encodes one frame to pick an encoder, and stops with this
+  hint if none works.
+- **LTX-2.3's workflows are published only in ComfyUI's editor format.** The API
+  version in content-gen's `pipeline/workflows/` was exported with ComfyUI's
+  own frontend (`app.graphToPrompt()`).
+- **`--draft-tokens` is ignored by Gufo 0.37** (each model sets its own draft
+  length), so the services don't pass it.
+
+## Troubleshooting
+
+From a client PC, `strix status` covers most of this, and the tunnel log
+(`%LOCALAPPDATA%\strix\tunnel.log` or `~/.local/state/strix/tunnel.log`)
+shows connection drops. On the box:
+
+```bash
+~/strix-setup/llm-switch.sh status                  # what's running
+iw dev wlp99s0 get power_save                       # must say "off" (see above)
+ping -c 40 -i 0.25 172.20.10.1                      # packet loss to the hotspot/router
+journalctl --user -u comfyui -n 50                  # ComfyUI log (same for gufo-inkling / gufo-qwen)
+journalctl -k | grep -i "killed process"            # did something run out of memory?
+free -g                                             # memory in use
+curl -s 127.0.0.1:18080/v1/models                   # which LLM is loaded
+nvtop                                               # live GPU use
+```
+
+If content-gen says the LLM is unreachable right after an `--animate` run
+that failed, the restore step may not have run. Run `strix inkling`, or on
+the box `~/strix-setup/llm-switch.sh inkling`.

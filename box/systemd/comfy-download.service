@@ -1,0 +1,13 @@
+[Unit]
+Description=Download ComfyUI image/video models (Qwen-Image 2512, LTX-2.3)
+ConditionPathExists=!%h/strix-setup/comfy-download.done
+
+[Service]
+Type=oneshot
+ExecStart=%h/strix-setup/download-comfy.sh
+Restart=on-failure
+RestartSec=60
+TimeoutStartSec=infinity
+
+[Install]
+WantedBy=default.target
