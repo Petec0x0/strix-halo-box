@@ -2,7 +2,7 @@
 # for cmd.exe and other shells) into ~\.local\bin, adds that folder to your
 # user PATH if needed, and writes ~\.config\strix\config. Re-run any time to update.
 #
-#   .\client\install.ps1 -BoxHost 172.20.10.13 -User cutebird0x0 [-Key ~\.ssh\strixhalo_pc]
+#   .\client\install.ps1 -BoxHost 192.168.100.143 -User cutebird0x0 [-Key ~\.ssh\strixhalo_pc]
 #
 # The first run needs -BoxHost and -User; later runs keep the saved values.
 param([string]$BoxHost, [string]$User, [string]$Key)

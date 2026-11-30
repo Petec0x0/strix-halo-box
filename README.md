@@ -41,12 +41,12 @@ coding, also install [opencode](https://opencode.ai). Then:
 ```bash
 # Linux / macOS
 git clone <this repo> ~/strix-halo-box && cd ~/strix-halo-box
-client/install.sh --host 172.20.10.13 --user cutebird0x0
+client/install.sh --host 192.168.100.143 --user cutebird0x0
 ```
 ```powershell
 # Windows (PowerShell)
 git clone <this repo> $HOME\strix-halo-box; cd $HOME\strix-halo-box
-.\client\install.ps1 -BoxHost 172.20.10.13 -User cutebird0x0
+.\client\install.ps1 -BoxHost 192.168.100.143 -User cutebird0x0
 ```
 
 **2. Give this PC an SSH key for the box.** The installer checks for one and
@@ -55,12 +55,12 @@ prints these commands if it's missing. You type the box user's password once:
 ```bash
 # Linux / macOS
 ssh-keygen -t ed25519 -f ~/.ssh/strixhalo_pc -C "strix-$(hostname)"
-ssh-copy-id -i ~/.ssh/strixhalo_pc.pub cutebird0x0@172.20.10.13
+ssh-copy-id -i ~/.ssh/strixhalo_pc.pub cutebird0x0@192.168.100.143
 ```
 ```powershell
 # Windows
 ssh-keygen -t ed25519 -f $HOME\.ssh\strixhalo_pc
-type $HOME\.ssh\strixhalo_pc.pub | ssh cutebird0x0@172.20.10.13 "mkdir -p ~/.ssh && cat >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys"
+type $HOME\.ssh\strixhalo_pc.pub | ssh cutebird0x0@192.168.100.143 "mkdir -p ~/.ssh && cat >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys"
 ```
 
 **3. Check it:** `strix status`. On the first connection, `strix` records
@@ -95,8 +95,11 @@ strix opencode-config     the provider block, to use the box's models in any ope
 - **To use the box's models in normal opencode sessions too,** paste the
   output of `strix opencode-config` into `~/.config/opencode/opencode.json(c)`,
   then pick `strix/Qwen3.8-Flash-Next-UD-Q4_K_XL` with `/models`.
-- **If the box's IP changes,** re-run the installer with the new host, or set
-  `STRIX_HOST` for one shell.
+- **If the box's IP changes,** re-run the installer with the new host, then
+  `strix tunnel stop` (a running tunnel keeps trying the old address; the
+  next command starts a new one). For one shell only, set `STRIX_HOST`. It's
+  best to reserve the box's address in your router (see
+  [docs/box.md](docs/box.md)).
 - **Other tools** (Cursor, Continue, aider, plain scripts) can use the box the
   same way: point them at `http://127.0.0.1:18080/v1` with any API key, using
   the model id `strix status` shows.

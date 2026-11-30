@@ -2,7 +2,7 @@
 # Installs the `strix` client on Linux/macOS: copies client/strix into
 # ~/.local/bin and writes ~/.config/strix/config. Re-run any time to update.
 #
-#   client/install.sh --host 172.20.10.13 --user cutebird0x0 [--key ~/.ssh/strixhalo_pc]
+#   client/install.sh --host 192.168.100.143 --user cutebird0x0 [--key ~/.ssh/strixhalo_pc]
 #
 # The first run needs --host and --user; later runs keep the saved values.
 set -euo pipefail

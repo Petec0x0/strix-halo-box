@@ -9,6 +9,17 @@ and clients reach them through an SSH tunnel, so nothing is exposed to the
 network. To use the box from a PC, see the [README](../README.md) (the
 `strix` command).
 
+**Network:** the box is on an always-on MiFi router at `192.168.100.143`
+(Wi-Fi interface `wlp99s0`), so it keeps serving while you're away. Before
+30 Nov 2026 it was on a phone hotspot at `172.20.10.13`, which is the
+setup some numbers below were measured on. The address comes from the
+router's DHCP. Reserve it in the router's settings, using the box's Wi-Fi
+MAC address (`ip link show wlp99s0`), so it never changes. If it does
+change, re-run the client installer on each PC with the new address
+(`client/install.sh --host <ip>` or `.\client\install.ps1 -BoxHost <ip>`),
+then `strix tunnel stop` so the tunnel reconnects to it. The first
+connection to a new address records the same host key under it.
+
 The repo's `box/` folder has everything needed to rebuild it:
 
 | Path | What it is |
@@ -70,7 +81,7 @@ box would use `ANIMATE_BEFORE_CMD=~/strix-setup/llm-switch.sh video` and
    `cat /proc/cmdline` (look for `ttm.pages_limit`) and `tuned-adm active`
    (should say `accelerator-performance`).
 3. `bash box/install.sh`. Downloads total ~265 GB: LLMs 133 GB, image model
-   51 GB, video model 57 GB, containers 23 GB. On a phone hotspot
+   51 GB, video model 57 GB, containers 23 GB. On the original phone hotspot
    (~3–4 MB/s) that takes about a day; the downloads resume after drops and
    reboots. Follow progress with `tail -f ~/strix-setup/download-*.log`.
 4. When `~/strix-setup/llm-download.done` and `comfy-download.done` both
@@ -126,7 +137,7 @@ shows connection drops. On the box:
 ```bash
 ~/strix-setup/llm-switch.sh status                  # what's running
 iw dev wlp99s0 get power_save                       # must say "off" (see above)
-ping -c 40 -i 0.25 172.20.10.1                      # packet loss to the hotspot/router
+ping -c 40 -i 0.25 $(ip route | awk '/default/{print $3; exit}')   # packet loss to the router
 journalctl --user -u comfyui -n 50                  # ComfyUI log (same for gufo-inkling / gufo-qwen)
 journalctl -k | grep -i "killed process"            # did something run out of memory?
 free -g                                             # memory in use
