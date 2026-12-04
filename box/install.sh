@@ -13,7 +13,7 @@ COMFY_IMG=docker.io/kyuz0/amd-strix-halo-comfyui:latest
 
 mkdir -p "$SETUP" "$UNITS" ~/models ~/comfy-models ~/comfy-outputs ~/.cache/gufo-qwen
 install -m 755 "$HERE"/scripts/*.sh "$SETUP"/
-install -m 644 "$HERE"/scripts/*.py "$SETUP"/
+install -m 644 "$HERE"/scripts/*.py "$HERE"/scripts/ds41coder.* "$SETUP"/
 install -m 644 "$HERE"/systemd/*.service "$HERE"/systemd/*.timer "$UNITS"/
 echo "scripts -> $SETUP, units -> $UNITS"
 
@@ -30,6 +30,8 @@ done
 systemctl --user daemon-reload
 # Downloads (skip once done), the content pipeline (Inkling + ComfyUI) at boot,
 # and the daily output cleanup. gufo-qwen is started on demand by llm-switch.sh.
+# DeepSeek is optional: its download (ds41-download, 183 GB) and service
+# (llama-deepseek) are installed but only run when started by hand.
 systemctl --user enable llm-download.service comfy-download.service \
   gufo-inkling.service comfyui.service comfy-cleanup.timer
 systemctl --user start --no-block llm-download.service comfy-download.service

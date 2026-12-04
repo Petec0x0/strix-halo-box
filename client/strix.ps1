@@ -7,6 +7,9 @@
     qwen     Qwen3.8-Flash-Next for coding (opencode model strix/Qwen3.8-Flash-Next-UD-Q4_K_XL)
     inkling  Inkling-2-Mini + ComfyUI images: what content-gen uses (boot default)
     video    ComfyUI alone, for LTX-2.3 video clips
+    deepseek DeepSeek V4.1 Flash Coder, experimental: ~3 min to load, 2-3x slower
+             than Qwen, needs disk swap on the box (opencode model
+             strix/DeepSeek-V4.1-Flash-1017-Coder)
 
   Every command makes sure the SSH tunnel is up (in the background, reconnecting
   after sleep or Wi-Fi drops) and waits until the model is really loaded.
@@ -15,8 +18,10 @@
     strix qwen                switch to Qwen and wait until it answers (~70 s)
     strix inkling             switch back to Inkling + ComfyUI
     strix video               ComfyUI alone (content-gen --animate does this itself)
+    strix deepseek            switch to DeepSeek and wait until it answers (~3 min)
     strix code [args]         ensure Qwen, then open opencode on it in this folder
                               (strix code run "msg" for a one-shot prompt)
+    strix code -DeepSeek      the same on DeepSeek instead of Qwen
     strix tunnel [start|stop|status]
     strix opencode-config     print the opencode provider block for your global config
 
@@ -43,6 +48,7 @@ $LlmUrl   = 'http://127.0.0.1:18080/v1'
 $ComfyUrl = 'http://127.0.0.1:8188'
 $QwenId    = 'Qwen3.8-Flash-Next-UD-Q4_K_XL'
 $InklingId = 'Inkling-2-Mini'
+$DeepSeekId = 'DeepSeek-V4.1-Flash-1017-Coder'
 $StateDir = Join-Path $env:LOCALAPPDATA 'strix'
 $PidFile  = Join-Path $StateDir 'tunnel.pid'
 $LogFile  = Join-Path $StateDir 'tunnel.log'
@@ -50,7 +56,11 @@ $LogFile  = Join-Path $StateDir 'tunnel.log'
 $cmd = if ($args.Count -gt 0) { [string]$args[0] } else { 'help' }
 $rest = @($args | Select-Object -Skip 1)
 $Force = $false
-$rest = @($rest | Where-Object { if ($_ -in '-Force', '--force') { $script:Force = $true; $false } else { $true } })
+$DeepSeek = $false
+$rest = @($rest | Where-Object {
+    if ($_ -in '-Force', '--force') { $script:Force = $true; $false }
+    elseif ($_ -in '-DeepSeek', '--deepseek') { $script:DeepSeek = $true; $false }
+    else { $true } })
 
 function Write-Step([string]$msg) { Write-Host "strix: $msg" }
 
@@ -157,6 +167,7 @@ function Test-ModeReady([string]$mode) {
         'qwen'    { return (Get-LoadedModel) -eq $QwenId }
         'inkling' { return ((Get-LoadedModel) -eq $InklingId) -and (Test-ComfyUp) }
         'video'   { return (-not (Get-LoadedModel)) -and (Test-ComfyUp) }
+        'deepseek' { return (Get-LoadedModel) -eq $DeepSeekId }
     }
 }
 
@@ -170,11 +181,12 @@ function Switch-Mode([string]$mode) {
     }
     Write-Step "switching the box to $mode..."
     Invoke-Box "~/strix-setup/llm-switch.sh $mode" | Out-Null
-    $limit = if ($mode -eq 'qwen') { 300 } else { 180 }
+    $limit = switch ($mode) { 'qwen' { 300 } 'deepseek' { 600 } default { 180 } }
+    $unit = switch ($mode) { 'deepseek' { 'llama-deepseek' } 'video' { 'comfyui' } default { "gufo-$mode" } }
     $sw = [Diagnostics.Stopwatch]::StartNew()
     while (-not (Test-ModeReady $mode)) {
         if ($sw.Elapsed.TotalSeconds -gt $limit) {
-            throw "$mode didn't answer within $limit s. On the box: journalctl --user -u gufo-$mode -n 30 (or comfyui)"
+            throw "$mode didn't answer within $limit s. On the box: journalctl --user -u $unit -n 30"
         }
         Write-Host -NoNewline '.'
         Start-Sleep -Seconds 3
@@ -192,23 +204,24 @@ function Get-OpencodeProvider {   # the provider block, as JSON
     "options": { "baseURL": "$LlmUrl" },
     "models": {
       "$InklingId": { "name": "Inkling 2 Mini (Strix Halo)", "limit": { "context": 131072, "output": 32768 } },
-      "$QwenId": { "name": "Qwen3.8 Flash Next (Strix Halo)", "limit": { "context": 262144, "output": 32768 } }
+      "$QwenId": { "name": "Qwen3.8 Flash Next (Strix Halo)", "limit": { "context": 262144, "output": 32768 } },
+      "$DeepSeekId": { "name": "DeepSeek V4.1 Flash Coder (Strix Halo)", "limit": { "context": 65536, "output": 16384 } }
     }
   }
 }
 "@
 }
 
-function Invoke-OpencodeOnQwen([object[]]$opencodeArgs) {
+function Invoke-OpencodeOn([string]$model, [object[]]$opencodeArgs) {
     # opencode v2's TUI has no --model flag, and its shared background server
     # ignores per-call config. So: a private --standalone server, plus an extra
     # config (provider + default model) merged over your own. Works on a PC with
     # no opencode setup at all, and leaves your global default model alone.
     if (-not (Get-Command opencode -ErrorAction SilentlyContinue)) { throw "opencode isn't installed (https://opencode.ai)" }
     New-Item -ItemType Directory -Force -Path $StateDir | Out-Null
-    $cfg = Join-Path $StateDir 'opencode-qwen.json'
+    $cfg = Join-Path $StateDir "opencode-$model.json"
     Set-Content -Path $cfg -Encoding ASCII -Value ('{ "$schema": "https://opencode.ai/config.json", "model": "strix/' +
-        $QwenId + '", "provider": ' + (Get-OpencodeProvider) + ' }')
+        $model + '", "provider": ' + (Get-OpencodeProvider) + ' }')
     $old = $env:OPENCODE_CONFIG
     $env:OPENCODE_CONFIG = $cfg
     try {
@@ -251,7 +264,14 @@ switch ($cmd) {
     }
     'inkling'    { Switch-Mode 'inkling' }
     'video'      { Switch-Mode 'video' }
-    'code'       { Switch-Mode 'qwen'; Invoke-OpencodeOnQwen $rest }
+    'deepseek'   {
+        Switch-Mode 'deepseek'
+        Write-Step "in a project folder run: strix code -DeepSeek   (or in opencode pick strix/$DeepSeekId with /models)"
+    }
+    'code'       {
+        if ($DeepSeek) { Switch-Mode 'deepseek'; Invoke-OpencodeOn $DeepSeekId $rest }
+        else { Switch-Mode 'qwen'; Invoke-OpencodeOn $QwenId $rest }
+    }
     'tunnel'     {
         $sub = if ($rest.Count -gt 0) { $rest[0] } else { 'start' }
         switch ($sub) {

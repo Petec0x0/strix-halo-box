@@ -29,6 +29,7 @@ Only 128 GB is available, so the box runs one **mode** at a time:
 | `inkling` *(boot default)* | Inkling-2-Mini + ComfyUI | Writing, summarising, JSON, plus image/video generation (e.g. content-gen) |
 | `qwen` | Qwen3.8-Flash-Next (262K context) | Coding agents: ~77 tok/s writing code, 1,660 tok/s reading prompts, working tool calls |
 | `video` | ComfyUI alone | LTX-2.3 video clips, which need ~110 GB |
+| `deepseek` *(experimental)* | DeepSeek V4.1 Flash Coder (64K context) | Trying a much bigger model on hard problems. It's 2–3x slower to write and ~12x slower to read prompts than Qwen (83 s before it starts answering a 10K-token prompt), takes ~3 min to load, and needs disk swap on the box. See [docs/box.md](docs/box.md#deepseek-v41-flash-coder-experimental) |
 
 ## Add this PC (Windows or Linux/macOS)
 
@@ -76,6 +77,8 @@ strix code                ...then open opencode on Qwen in the current folder
 strix code run "…"        one-shot opencode prompt on Qwen
 strix inkling             back to the default mode (Inkling + ComfyUI)
 strix video               ComfyUI alone
+strix deepseek            switch to DeepSeek V4.1 Coder (experimental); waits until it answers (~3 min)
+strix code --deepseek     open opencode on DeepSeek instead of Qwen (Windows: -DeepSeek)
 strix tunnel [start|stop] the background tunnel (any command starts it)
 strix opencode-config     the provider block, to use the box's models in any opencode session
 ```
@@ -86,7 +89,12 @@ strix opencode-config     the provider block, to use the box's models in any ope
 - **Switches won't kill a render.** `strix` refuses while ComfyUI is busy (for
   example a content-gen video) unless you add `--force` / `-Force`.
 - **Shared box:** a mode change affects every PC using the box. Check
-  `strix status` before switching if someone else might be using it.
+  `strix status` before switching if someone else might be using it. When
+  you're done with DeepSeek, run `strix qwen` (or `strix inkling`) so the box
+  is back to a fast model.
+- **If `strix deepseek` says the box needs swap** (after a reboot), run this
+  once and type the box user's password:
+  `ssh -t -i ~/.ssh/strixhalo_pc cutebird0x0@192.168.100.143 sudo bash strix-setup/add-swap.sh`
 - **`strix code` needs no opencode setup.** It starts a private opencode
   server with its own config (the box's provider, with Qwen as the default)
   merged over yours, and your own default model is left alone. The first
@@ -94,7 +102,8 @@ strix opencode-config     the provider block, to use the box's models in any ope
   takes longer once.
 - **To use the box's models in normal opencode sessions too,** paste the
   output of `strix opencode-config` into `~/.config/opencode/opencode.json(c)`,
-  then pick `strix/Qwen3.8-Flash-Next-UD-Q4_K_XL` with `/models`.
+  then pick `strix/Qwen3.8-Flash-Next-UD-Q4_K_XL` (or
+  `strix/DeepSeek-V4.1-Flash-1017-Coder` after `strix deepseek`) with `/models`.
 - **If the box's IP changes,** re-run the installer with the new host, then
   `strix tunnel stop` (a running tunnel keeps trying the old address; the
   next command starts a new one). For one shell only, set `STRIX_HOST`. It's

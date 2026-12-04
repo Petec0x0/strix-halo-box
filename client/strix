@@ -6,8 +6,10 @@
 #   strix qwen                switch to Qwen3.8 for coding, wait until it answers
 #   strix inkling             back to Inkling + ComfyUI (content-gen's mode)
 #   strix video               ComfyUI alone (LTX video)
+#   strix deepseek            DeepSeek V4.1 Flash Coder, experimental (~3 min to load, slow)
 #   strix code [args]         ensure Qwen, then open opencode on it here
 #                             (strix code run "msg" for a one-shot prompt)
+#   strix code --deepseek     the same on DeepSeek instead of Qwen
 #   strix tunnel [start|stop|status]
 #   strix opencode-config     print the opencode provider block for your global config
 #   add --force to switch even while ComfyUI is rendering (kills that job)
@@ -27,6 +29,7 @@ LLM_URL=http://127.0.0.1:18080/v1
 COMFY_URL=http://127.0.0.1:8188
 QWEN_ID=Qwen3.8-Flash-Next-UD-Q4_K_XL
 INKLING_ID=Inkling-2-Mini
+DEEPSEEK_ID=DeepSeek-V4.1-Flash-1017-Coder
 PID_FILE="$STATE/tunnel.pid"
 LOG_FILE="$STATE/tunnel.log"
 
@@ -122,8 +125,11 @@ mode_ready() {
     qwen)    [ "$(loaded_model)" = "$QWEN_ID" ] ;;
     inkling) [ "$(loaded_model)" = "$INKLING_ID" ] && comfy_up ;;
     video)   [ -z "$(loaded_model)" ] && comfy_up ;;
+    deepseek) [ "$(loaded_model)" = "$DEEPSEEK_ID" ] ;;
   esac
 }
+
+unit_of() { case "$1" in deepseek) echo llama-deepseek ;; video) echo comfyui ;; *) echo "gufo-$1" ;; esac; }
 
 switch_mode() {
   local mode=$1 limit=180 start busy
@@ -136,10 +142,11 @@ switch_mode() {
   say "switching the box to $mode..."
   box "~/strix-setup/llm-switch.sh $mode" >/dev/null
   [ "$mode" = qwen ] && limit=300
+  [ "$mode" = deepseek ] && limit=600
   start=$(date +%s)
   until mode_ready "$mode"; do
     [ $(( $(date +%s) - start )) -gt "$limit" ] &&
-      die "$mode didn't answer within ${limit}s. On the box: journalctl --user -u gufo-$mode -n 30 (or -u comfyui)"
+      die "$mode didn't answer within ${limit}s. On the box: journalctl --user -u $(unit_of "$mode") -n 30"
     printf .; sleep 3
   done
   [ $(( $(date +%s) - start )) -ge 3 ] && echo
@@ -155,21 +162,23 @@ opencode_provider() {   # the provider block, as JSON
     "options": { "baseURL": "$LLM_URL" },
     "models": {
       "$INKLING_ID": { "name": "Inkling 2 Mini (Strix Halo)", "limit": { "context": 131072, "output": 32768 } },
-      "$QWEN_ID": { "name": "Qwen3.8 Flash Next (Strix Halo)", "limit": { "context": 262144, "output": 32768 } }
+      "$QWEN_ID": { "name": "Qwen3.8 Flash Next (Strix Halo)", "limit": { "context": 262144, "output": 32768 } },
+      "$DEEPSEEK_ID": { "name": "DeepSeek V4.1 Flash Coder (Strix Halo)", "limit": { "context": 65536, "output": 16384 } }
     }
   }
 }
 JSON
 }
 
-code() {
+code() {   # code <model id> [opencode args]
   # opencode v2's TUI has no --model flag and its shared background server
   # ignores per-call config, so: a private --standalone server plus an extra
   # config (provider + default model) merged over the user's own. Works on a
   # PC with no opencode setup at all, and leaves the global default alone.
+  local model=$1; shift
   mkdir -p "$STATE"
-  local cfg="$STATE/opencode-qwen.json"
-  { echo "{ \"\$schema\": \"https://opencode.ai/config.json\", \"model\": \"strix/$QWEN_ID\","
+  local cfg="$STATE/opencode-$model.json"
+  { echo "{ \"\$schema\": \"https://opencode.ai/config.json\", \"model\": \"strix/$model\","
     echo "  \"provider\": $(opencode_provider) }"; } > "$cfg"
   command -v opencode >/dev/null || die "opencode isn't installed (https://opencode.ai)"
   if [ "${1:-}" = run ]; then shift; OPENCODE_CONFIG="$cfg" exec opencode run --standalone "$@"
@@ -191,9 +200,9 @@ status() {
   fi
 }
 
-FORCE=0
+FORCE=0; DEEPSEEK=0
 args=()
-for a in "$@"; do case "$a" in --force|-Force) FORCE=1 ;; *) args+=("$a") ;; esac; done
+for a in "$@"; do case "$a" in --force|-Force) FORCE=1 ;; --deepseek|-DeepSeek) DEEPSEEK=1 ;; *) args+=("$a") ;; esac; done
 set -- "${args[@]+"${args[@]}"}"
 cmd="${1:-help}"; shift || true
 
@@ -202,7 +211,9 @@ case "$cmd" in
   qwen)    switch_mode qwen; say "in a project folder run: strix code   (or pick strix/$QWEN_ID with /models in opencode)" ;;
   inkling) switch_mode inkling ;;
   video)   switch_mode video ;;
-  code)    switch_mode qwen; code "$@" ;;
+  deepseek) switch_mode deepseek; say "in a project folder run: strix code --deepseek   (or pick strix/$DEEPSEEK_ID with /models in opencode)" ;;
+  code)    if [ "$DEEPSEEK" = 1 ]; then switch_mode deepseek; code "$DEEPSEEK_ID" "$@"
+           else switch_mode qwen; code "$QWEN_ID" "$@"; fi ;;
   tunnel)
     case "${1:-start}" in
       start)  tunnel_start; port_open 18080 && say "tunnel is up" ;;
@@ -212,5 +223,5 @@ case "$cmd" in
     esac ;;
   tunnel-run) need_conf; tunnel_run ;;
   opencode-config) echo '"provider":'; opencode_provider ;;
-  *) sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//' ;;
+  *) sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//' ;;
 esac
