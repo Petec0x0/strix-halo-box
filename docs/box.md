@@ -69,6 +69,62 @@ A request for a model that isn't loaded gets HTTP 404 `model_not_found`.
 | LTX-2.3 22B distilled, image→video with sound, 768×1344 | 4 s clip in 288 s; 8 s clip (longest narration) in 1,372 s — time grows faster than length; peak ~109–110 GB either way |
 | content-gen `story`, 7 scenes, all local | ~3.5 min; ~8 min with `--animate 1` (a 4 s opening scene) |
 
+### Qwen3.8-Flash-Next at deep context (5 Dec 2026)
+
+As the `gufo-qwen` service runs it: Gufo 0.37.0, `rocm-10.0-gufo` image,
+UD-Q4_K_XL + MTP + mmproj, `--context 262144 --think on --reasoning-effort high`.
+Each prompt was real Python stdlib source with six planted notes at 3/25/30/50/75/97 %
+depth, one of them a distractor. The questions needed three notes combined
+(base port × staging multiplier + cluster offset), one exact 12-character hex
+value, and one name. A unique first line meant no prompt-cache reuse. The
+script ran on the box itself, with memory sampled every 0.5 s.
+
+| Prompt | Wait for first token | Reading | Writing | Peak memory (GPU / whole box) | Answers |
+|---|---|---|---|---|---|
+| 7,920 tok | 4.8 s | 1,650 tok/s | 59.1 tok/s | 111.4 / 119.1 GB | 3/3 correct |
+| 31,734 tok | 19.7 s | 1,607 tok/s | 59.5 tok/s | 111.4 / 119.1 GB | 3/3 correct |
+| 64,349 tok | 40.6 s | 1,585 tok/s | 60.4 tok/s | 111.4 / 119.1 GB | 3/3 correct |
+| 128,286 tok | 83.2 s | 1,541 tok/s | 60.0 tok/s | 111.3 / 118.9 GB | 3/3 correct |
+| 199,557 tok | 132.8 s | 1,503 tok/s | 55.7 tok/s | 111.4 / 119.1 GB | 3/3 correct |
+
+"Writing" includes the thinking (1.2–3K tokens per answer). Every answer
+showed the right calculation and never used the distractor port. Memory doesn't
+grow with depth: Gufo reserves the full 262K context when it loads (GPU
+memory is 111.4 GB idle too). Nothing crashed, and the journal and kernel log
+were clean.
+
+**Real use agrees.** The journal held 2,307 real requests (opencode, 29 Nov–5 Dec),
+up to 238K tokens:
+
+| Prompt depth | Requests | Median writing speed (10th percentile) | Reading speed, uncached prompts ≥ 8K |
+|---|---|---|---|
+| < 16K | 69 | 61 (44) tok/s | 1,613 tok/s |
+| 32–64K | 259 | 58 (49) tok/s | 1,529 tok/s |
+| 96–128K | 434 | 59 (49) tok/s | 1,466 tok/s |
+| 160–200K | 477 | 56 (48) tok/s | 1,462 tok/s |
+| 200–238K | 262 | 54 (47) tok/s | 1,449 tok/s |
+
+**An opencode agent session to 170K tokens** (opencode 2.1.2, as `strix code run` runs it):
+it read 12 stdlib modules (434 KB) page by page and found a planted marker line. It
+then wrote a report of line, def and class counts, checked it with a Python one-liner,
+and fixed it. That was 21 tool calls (16 read, glob, write, edit, 2 shell) and
+19 requests from 752 to 169,850 tokens, in 252 s. Every tool call was well
+formed and completed. There were no empty replies, retries or loops. The
+marker and all 12 rows of counts were correct. Writing ran at 59–90 tok/s,
+because MTP drafts code well.
+
+**What this means for the warnings in a third-party report** (written for
+stock llama.cpp builds): none of them shows up on this setup.
+
+- *"UD-Q4_K_XL crashes at 32K"*: no. It ran to 200K in the test and to 238K in real use.
+- *"Fast tokens, but noise past 1–32K"*: no. 15/15 answers were correct from 8K to 200K,
+  and the agent session was correct at 170K.
+- *"Decode falls off a cliff past ~1K without hipCUB"*: no. Writing goes from 59–60 tok/s
+  to 56 at 200K (real use: 61 down to 54).
+- *Chat template and tool calls*: Gufo's built-in template gave 21/21 well-formed
+  calls. Of 2,307 real requests, 2,303 ended normally. The 4 that hit the length
+  limit were benchmark prompts with a small `max_tokens`.
+
 ## Running a client on the box itself
 
 Projects can also run directly on the box (content-gen was tested on Fedora
@@ -140,6 +196,19 @@ box would use `ANIMATE_BEFORE_CMD=~/strix-setup/llm-switch.sh video` and
 - **LTX-2.3's workflows are published only in ComfyUI's editor format.** The API
   version in content-gen's `pipeline/workflows/` was exported with ComfyUI's
   own frontend (`app.graphToPrompt()`).
+- **Gufo refuses requests over 8 MiB** (`--max-request-bytes`, default 8388608) with
+  HTTP 413 `payload_too_large`, before it reads them. Opencode sessions with
+  screenshots reach that long before the context fills. The last accepted
+  requests before each refusal were 6.5–8.0 MB but only ~106–145K tokens. The
+  journal shows 8 refusals (30 Nov–3 Dec), and each one ended that turn. Since
+  5 Dec, `gufo-qwen` passes `--max-request-bytes 67108864` (64 MiB). It's a
+  server option, so it goes before `llm`. A 16 MB request with an image now gets
+  an answer in 7 s. `gufo-inkling` still has the 8 MiB default. Find refusals with
+  `journalctl --user -u gufo-qwen | grep payload_too_large`.
+- **Parallel agents at deep context take turns on one session** (`--sessions 1`). On
+  30 Nov, three ~135–220K conversations shared only a 14K prefix. Each
+  turn re-read ~190K tokens (~130 s) and waited another 150–500 s in the queue.
+  At that depth, run one agent at a time.
 - **`--draft-tokens` is ignored by Gufo 0.37** (each model sets its own draft
   length), so the services don't pass it.
 
