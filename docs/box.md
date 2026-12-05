@@ -27,15 +27,14 @@ The repo's `box/` folder has everything needed to rebuild it:
 | `box/host-setup.sh` | One-time root setup: kernel memory parameters, performance profile, no-suspend, H.264 encoder |
 | `box/install.sh` | Installs the services and scripts below for your user, pulls the containers, and starts the model downloads |
 | `box/systemd/` | The user services (installed to `~/.config/systemd/user/`) |
-| `box/scripts/llm-switch.sh` | Switches what's loaded: `inkling` / `qwen` / `video` / `deepseek` / `status` (installed to `~/strix-setup/`) |
+| `box/scripts/llm-switch.sh` | Switches what's loaded: `inkling` / `qwen` / `video` / `status` (installed to `~/strix-setup/`) |
 | `box/scripts/download-*.sh` | Pinned, SHA256-checked model downloads that can be resumed |
-| `box/scripts/add-swap.sh` | Root: the 80 GB swapfile the `deepseek` mode needs (`--persist` also adds it to `/etc/fstab`) |
 | `box/scripts/bench-llm.py` | Prefill / generation speed benchmark for the LLM server |
 
 ## What runs, and what fits
 
 Only 128 GB is available (about 124 GB usable by the GPU), so the box runs
-one **mode** at a time. Clients switch with `strix MODE`; on the box itself,
+one of three **modes**. Clients switch with `strix MODE`; on the box itself,
 use `~/strix-setup/llm-switch.sh MODE` (run `status` to see which mode is
 active):
 
@@ -44,20 +43,17 @@ active):
 | `inkling` *(boot default)* | Inkling-2-Mini (Gufo, :18080) + ComfyUI (:8188) with Qwen-Image | ~100 GB at peak | Text + JSON + images, e.g. content-gen |
 | `qwen` | Qwen3.8-Flash-Next (Gufo, :18080) only | ~115 GB | Coding agents (`strix code`, opencode model `strix/Qwen3.8-Flash-Next-UD-Q4_K_XL`) |
 | `video` | ComfyUI only, running LTX-2.3 | peaks ~110 GB | Video clips (content-gen `--animate` switches to it and back by itself) |
-| `deepseek` *(experimental)* | DeepSeek V4.1 Flash Coder (llama.cpp, :18080) only | all 124 GB + ~60 GB swap | Trying a bigger model on hard problems (`strix code --deepseek`). Slow, see [below](#deepseek-v41-flash-coder-experimental) |
 
-All the LLMs serve on the same port, so tunnels and client configs never change.
+Both LLMs serve on the same port, so tunnels and client configs never change.
 A request for a model that isn't loaded gets HTTP 404 `model_not_found`.
 
 | Service | Model / image | Notes |
 |---|---|---|
 | `gufo-inkling` | Inkling-2-Mini UD-Q4_K_XL + DSpark, 131K context | Enabled at boot. Loads in ~5 s |
 | `gufo-qwen` | Qwen3.8-Flash-Next UD-Q4_K_XL + MTP + vision, 262K context | Not enabled at boot. Loads in ~68 s |
-| `llama-deepseek` | DeepSeek-V4.1-Flash-1017 GSQ-RCO-Coder IQ2_XXS + Engram tables, 64K context | Not enabled at boot, never restarts by itself. Loads in 1.5–2.5 min. Plain llama.cpp (`rocm-10.0` toolbox), not Gufo |
 | `comfyui` | `amd-strix-halo-comfyui:latest`; models in `~/comfy-models` | Enabled at boot. Outputs go to `~/comfy-outputs` |
 | `comfy-cleanup.timer` | — | Deletes ComfyUI outputs older than 14 days (clients download their own copies) |
 | `llm-download`, `comfy-download` | — | One-off downloads. They skip themselves once `~/strix-setup/*.done` exists |
-| `ds41-download` | — | Optional DeepSeek download (183 GB), only when started by hand: `systemctl --user enable --now ds41-download` |
 
 ## Measured on this box (Nov 2026)
 
@@ -146,9 +142,6 @@ box would use `ANIMATE_BEFORE_CMD=~/strix-setup/llm-switch.sh video` and
    reboots. Follow progress with `tail -f ~/strix-setup/download-*.log`.
 4. When `~/strix-setup/llm-download.done` and `comfy-download.done` both
    exist, run `~/strix-setup/llm-switch.sh inkling`.
-5. Optional, for the `deepseek` mode: `systemctl --user enable --now ds41-download`
-   (183 GB, ~47 h on the MiFi; done when `~/strix-setup/ds41coder-download.done`
-   exists), then `sudo bash ~/strix-setup/add-swap.sh --persist`.
 
 ## Things we learned the hard way
 
@@ -179,14 +172,6 @@ box would use `ANIMATE_BEFORE_CMD=~/strix-setup/llm-switch.sh video` and
 - **Hugging Face xet downloads stall on a hotspot** (124 connections, nothing
   written to disk). All download scripts set `HF_HUB_DISABLE_XET=1` and
   download with plain sequential HTTP instead.
-- **Newer Hugging Face repos are xet-only, and xet writes nothing on the MiFi
-  either.** For those, `hf download` with xet disabled refuses big files ("too
-  large to be downloaded using the regular download method") and kept retrying
-  forever without writing a byte. `download-ds41coder.sh` skips the `hf` CLI
-  and uses resumable `curl` on `https://huggingface.co/<repo>/resolve/<commit>/<file>`,
-  which still serves plain HTTP (~1.3 MB/s on the MiFi), then checks SHA256.
-  It exits with code 2 on a permanent error (404, no access) so systemd stops
-  retrying it.
 - **Fedora's tuned-ppd resets the performance profile at every boot.** The real
   setting is `/etc/tuned/ppd_base_profile`; `host-setup.sh` sets it.
 - **Fedora's ffmpeg can't encode H.264 out of the box**: there's no libx264, and
@@ -212,56 +197,6 @@ box would use `ANIMATE_BEFORE_CMD=~/strix-setup/llm-switch.sh video` and
 - **`--draft-tokens` is ignored by Gufo 0.37** (each model sets its own draft
   length), so the services don't pass it.
 
-## DeepSeek V4.1 Flash Coder (experimental)
-
-[ISTA-DASLab's GSQ-RCO-Coder](https://huggingface.co/ISTA-DASLab/DeepSeek-V4.1-Flash-1017-GSQ-RCO-Coder-GGUF)
-build of DeepSeek-V4.1-Flash-1017: half of the 384 routed experts pruned for
-coding, the rest at IQ2_XXS (2 bits), 477B parameters. It's in two parts in
-`~/models/DeepSeek-V4.1-Flash-1017-Coder-GGUF`:
-
-- the 72 GB model itself (`IQ2_XXS/`, five shards), and
-- DeepSeek's 110 GB "Engram" tables (`DeepSeek-V4.1-Flash-Engram-IQ4_NL.gguf`).
-  These are lookup tables read one row per token, meant to stay on the SSD.
-  llama.cpp opens them as the model's sixth shard, through a symlink in `IQ2_XXS/`.
-
-It's here for trying a much bigger model on hard problems, where waiting is
-fine. Through `strix code --deepseek` it reads files and calls tools normally: asked to identify two hash functions in a small C file, it named both correctly (FNV-1a, Java's String.hashCode) in 65 s, counting opencode's startup. For everyday coding, Qwen is much faster:
-
-| Measured 4 Dec 2026 (`bench-llm.py`) | Qwen3.8-Flash-Next | DeepSeek V4.1 Coder |
-|---|---|---|
-| Writing, short prompt | 40 tok/s | 19 tok/s |
-| Writing after a ~10K-token prompt | 52 tok/s | 18 tok/s |
-| Reading a ~10K-token prompt | 1,611 tok/s | 131 tok/s |
-| Wait before the first word of a ~10K-token answer | 7.6 s | 83 s |
-| Load time | ~70–100 s | 95 s–2.5 min |
-
-How it was made to fit, and what to watch:
-
-- **It needs llama.cpp b11870 or newer.** Gufo has no bundle for it, so
-  `llama-deepseek` runs kyuz0's plain `rocm-10.0` toolbox.
-- **`-ot per_layer_token_embd.weight=CPU` is required.** That tensor is the
-  Engram table. Without it, `-ngl 99` copies all 110 GB into GPU memory and the
-  kernel kills llama-server within a minute (`journalctl -k | grep "Killed process"`).
-- **Even then, loading needs ~60 GB of disk swap.** RAM use climbs to the full
-  124 GB, and in our test 63 GB went to swap and stayed there while it
-  answered. That's probably why reading prompts is so slow. The box's 8 GB of
-  zram is compressed RAM, which doesn't help, so `add-swap.sh` adds an 80 GB
-  swapfile, and `llm-switch.sh deepseek` refuses to start without at least
-  60 GB of disk swap. Without `--persist`, a reboot removes it. Each load
-  writes tens of GB of swap to the SSD.
-- **A swapfile on btrfs (`/home`) has to be made NOCOW.** `fallocate` + `mkswap`
-  gave a file that `swapon` wouldn't use. It has to be `chattr +C` while
-  still empty, then zero-filled with `dd`, which is what `add-swap.sh` does.
-- **Context is 64K** (`-c 65536`) so opencode's ~10K-token instructions fit,
-  with room for code. The model supports 1M, but memory is the limit here.
-- Its model card's `--reasoning-effort 50` isn't accepted by this llama.cpp,
-  which takes `minimal`/`low`/`medium`/`high`/`xhigh`/`max`. The service uses `medium`.
-
-To remove it: `strix qwen`, then on the box
-`rm -r ~/models/DeepSeek-V4.1-Flash-1017-Coder-GGUF ~/strix-setup/ds41coder-download.done`,
-and `sudo swapoff /home/swapfile-ds41 && sudo rm /home/swapfile-ds41`
-(and remove its line from `/etc/fstab` if it was added with `--persist`).
-
 ## Troubleshooting
 
 From a client PC, `strix status` covers most of this, and the tunnel log
@@ -272,8 +207,7 @@ shows connection drops. On the box:
 ~/strix-setup/llm-switch.sh status                  # what's running
 iw dev wlp99s0 get power_save                       # must say "off" (see above)
 ping -c 40 -i 0.25 $(ip route | awk '/default/{print $3; exit}')   # packet loss to the router
-journalctl --user -u comfyui -n 50                  # ComfyUI log (same for gufo-inkling / gufo-qwen / llama-deepseek)
-swapon --show                                       # disk swap (the deepseek mode needs ~60 GB)
+journalctl --user -u comfyui -n 50                  # ComfyUI log (same for gufo-inkling / gufo-qwen)
 journalctl -k | grep -i "killed process"            # did something run out of memory?
 free -g                                             # memory in use
 curl -s 127.0.0.1:18080/v1/models                   # which LLM is loaded
