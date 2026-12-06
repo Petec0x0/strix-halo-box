@@ -26,7 +26,7 @@ Only 128 GB is available, so the box runs one **mode** at a time:
 
 | Mode | Loaded | Use it for |
 |---|---|---|
-| `inkling` *(boot default)* | Inkling-2-Mini + ComfyUI | Writing, summarising, JSON, plus image/video generation (e.g. content-gen) |
+| `content` *(boot default)* | Qwen4-35B-A3B + ComfyUI | Writing, summarising, JSON, reading photos, plus image/video generation (e.g. content-gen). `inkling` still works as its old name |
 | `qwen` | Qwen3.8-Flash-Next (262K context) | Coding agents: ~77 tok/s writing code, 1,660 tok/s reading prompts, working tool calls |
 | `video` | ComfyUI alone | LTX-2.3 video clips, which need ~110 GB |
 
@@ -74,7 +74,7 @@ strix status              tunnel, mode, memory, what's answering
 strix qwen                switch to Qwen for coding; waits until it answers (~90 s)
 strix code                ...then open opencode on Qwen in the current folder
 strix code run "…"        one-shot opencode prompt on Qwen
-strix inkling             back to the default mode (Inkling + ComfyUI)
+strix content             back to the default mode (Qwen4 + ComfyUI; old name: inkling)
 strix video               ComfyUI alone
 strix tunnel [start|stop] the background tunnel (any command starts it)
 strix opencode-config     the provider block, to use the box's models in any opencode session
@@ -107,7 +107,7 @@ strix opencode-config     the provider block, to use the box's models in any ope
 ## Projects using the box
 
 - **content-gen**: `LLM_PROVIDER=local`, `IMAGE_PROVIDER=comfyui`, and
-  `ANIMATE_BEFORE_CMD=strix video` / `ANIMATE_AFTER_CMD=strix inkling`
+  `ANIMATE_BEFORE_CMD=strix video` / `ANIMATE_AFTER_CMD=strix content`
   around its video clips. See that repo's `.env.example`.
 
 ## The box itself

@@ -5,7 +5,8 @@
 .DESCRIPTION
   The box runs one "mode" at a time (only one fits in its 128 GB):
     qwen     Qwen3.8-Flash-Next for coding (opencode model strix/Qwen3.8-Flash-Next-UD-Q4_K_XL)
-    inkling  Inkling-2-Mini + ComfyUI images: what content-gen uses (boot default)
+    content  Qwen4-35B-A3B + ComfyUI images: what content-gen uses (boot default;
+             old name: inkling)
     video    ComfyUI alone, for LTX-2.3 video clips
 
   Every command makes sure the SSH tunnel is up (in the background, reconnecting
@@ -13,7 +14,7 @@
 
     strix status              what's loaded, tunnel state, box memory
     strix qwen                switch to Qwen and wait until it answers (~70 s)
-    strix inkling             switch back to Inkling + ComfyUI
+    strix content             switch back to Qwen4 + ComfyUI (strix inkling still works)
     strix video               ComfyUI alone (content-gen --animate does this itself)
     strix code [args]         ensure Qwen, then open opencode on it in this folder
                               (strix code run "msg" for a one-shot prompt)
@@ -42,7 +43,7 @@ if ($Key -and $Key.StartsWith('~')) { $Key = Join-Path $env:USERPROFILE $Key.Sub
 $LlmUrl   = 'http://127.0.0.1:18080/v1'
 $ComfyUrl = 'http://127.0.0.1:8188'
 $QwenId    = 'Qwen3.8-Flash-Next-UD-Q4_K_XL'
-$InklingId = 'Inkling-2-Mini'
+$ContentId = 'Qwen4-35B-A3B'
 $StateDir = Join-Path $env:LOCALAPPDATA 'strix'
 $PidFile  = Join-Path $StateDir 'tunnel.pid'
 $LogFile  = Join-Path $StateDir 'tunnel.log'
@@ -155,7 +156,7 @@ function Invoke-TunnelLoop {   # runs hidden, started by Start-Tunnel
 function Test-ModeReady([string]$mode) {
     switch ($mode) {
         'qwen'    { return (Get-LoadedModel) -eq $QwenId }
-        'inkling' { return ((Get-LoadedModel) -eq $InklingId) -and (Test-ComfyUp) }
+        'content' { return ((Get-LoadedModel) -eq $ContentId) -and (Test-ComfyUp) }
         'video'   { return (-not (Get-LoadedModel)) -and (Test-ComfyUp) }
     }
 }
@@ -174,7 +175,7 @@ function Switch-Mode([string]$mode) {
     $sw = [Diagnostics.Stopwatch]::StartNew()
     while (-not (Test-ModeReady $mode)) {
         if ($sw.Elapsed.TotalSeconds -gt $limit) {
-            throw "$mode didn't answer within $limit s. On the box: journalctl --user -u gufo-$mode -n 30 (or comfyui)"
+            throw "$mode didn't answer within $limit s. On the box: journalctl --user -u $(switch ($mode) { content { llama-qwen4 } video { comfyui } default { "gufo-$mode" } }) -n 30"
         }
         Write-Host -NoNewline '.'
         Start-Sleep -Seconds 3
@@ -191,7 +192,7 @@ function Get-OpencodeProvider {   # the provider block, as JSON
     "name": "Strix Halo (Gufo)",
     "options": { "baseURL": "$LlmUrl" },
     "models": {
-      "$InklingId": { "name": "Inkling 2 Mini (Strix Halo)", "limit": { "context": 131072, "output": 32768 } },
+      "$ContentId": { "name": "Qwen4 35B-A3B (Strix Halo, content mode)", "limit": { "context": 131072, "output": 32768 } },
       "$QwenId": { "name": "Qwen3.8 Flash Next (Strix Halo)", "limit": { "context": 262144, "output": 32768 } }
     }
   }
@@ -249,7 +250,7 @@ switch ($cmd) {
         Switch-Mode 'qwen'
         Write-Step "in a project folder run: strix code   (or in opencode pick strix/$QwenId with /models)"
     }
-    'inkling'    { Switch-Mode 'inkling' }
+    { $_ -in 'content', 'inkling' } { Switch-Mode 'content' }
     'video'      { Switch-Mode 'video' }
     'code'       { Switch-Mode 'qwen'; Invoke-OpencodeOnQwen $rest }
     'tunnel'     {

@@ -1,0 +1,15 @@
+[Unit]
+Description=Download: Qwen4-35B-A3B for content mode (~35.5 GB) + containers that support it
+After=network-online.target
+ConditionPathExists=!%h/strix-setup/qwen4-ggml-download.done
+
+[Service]
+Type=simple
+ExecStart=/bin/bash -c 'bash %h/strix-setup/download-qwen4.sh ggml >> %h/strix-setup/download-qwen4.log 2>&1'
+Restart=on-failure
+# exit 2 = permanent error (missing file, access denied): do not retry
+RestartPreventExitStatus=2
+RestartSec=120
+
+[Install]
+WantedBy=default.target

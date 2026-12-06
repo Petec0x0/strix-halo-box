@@ -27,7 +27,7 @@ The repo's `box/` folder has everything needed to rebuild it:
 | `box/host-setup.sh` | One-time root setup: kernel memory parameters, performance profile, no-suspend, H.264 encoder |
 | `box/install.sh` | Installs the services and scripts below for your user, pulls the containers, and starts the model downloads |
 | `box/systemd/` | The user services (installed to `~/.config/systemd/user/`) |
-| `box/scripts/llm-switch.sh` | Switches what's loaded: `inkling` / `qwen` / `video` / `status` (installed to `~/strix-setup/`) |
+| `box/scripts/llm-switch.sh` | Switches what's loaded: `content` / `qwen` / `video` / `status` (installed to `~/strix-setup/`) |
 | `box/scripts/download-*.sh` | Pinned, SHA256-checked model downloads that can be resumed |
 | `box/scripts/bench-llm.py` | Prefill / generation speed benchmark for the LLM server |
 
@@ -40,7 +40,7 @@ active):
 
 | Mode | Loaded | Memory | Used for |
 |---|---|---|---|
-| `inkling` *(boot default)* | Inkling-2-Mini (Gufo, :18080) + ComfyUI (:8188) with Qwen-Image | ~100 GB at peak | Text + JSON + images, e.g. content-gen |
+| `content` *(boot default; old name `inkling`)* | Qwen4-35B-A3B (llama.cpp, :18080) + ComfyUI (:8188) with Qwen-Image | ~113 GB at peak | Text + JSON + reading photos + making images, e.g. content-gen (opencode model `strix/Qwen4-35B-A3B`) |
 | `qwen` | Qwen3.8-Flash-Next (Gufo, :18080) only | ~115 GB | Coding agents (`strix code`, opencode model `strix/Qwen3.8-Flash-Next-UD-Q4_K_XL`) |
 | `video` | ComfyUI only, running LTX-2.3 | peaks ~110 GB | Video clips (content-gen `--animate` switches to it and back by itself) |
 
@@ -49,21 +49,51 @@ A request for a model that isn't loaded gets HTTP 404 `model_not_found`.
 
 | Service | Model / image | Notes |
 |---|---|---|
-| `gufo-inkling` | Inkling-2-Mini UD-Q4_K_XL + DSpark, 131K context | Enabled at boot. Loads in ~5 s |
+| `llama-qwen4` | Qwen4-35B-A3B Q4_K_M (ggml-org) + MTP + vision, 131K context; kyuz0 `rocm-10.0` llama.cpp image pinned to build 13004 | Enabled at boot. Loads in ~10 s |
 | `gufo-qwen` | Qwen3.8-Flash-Next UD-Q4_K_XL + MTP + vision, 262K context | Not enabled at boot. Loads in ~68 s |
 | `comfyui` | `amd-strix-halo-comfyui:latest`; models in `~/comfy-models` | Enabled at boot. Outputs go to `~/comfy-outputs` |
 | `comfy-cleanup.timer` | — | Deletes ComfyUI outputs older than 14 days (clients download their own copies) |
-| `llm-download`, `comfy-download` | — | One-off downloads. They skip themselves once `~/strix-setup/*.done` exists |
+| `llm-download`, `qwen4-download`, `comfy-download` | — | One-off downloads. They skip themselves once `~/strix-setup/*.done` exists |
 
 ## Measured on this box (Nov 2026)
 
 | What | Result |
 |---|---|
-| Inkling-2-Mini: prefill @12K tokens / generation | 2,111 tok/s / 79–88 tok/s (≈58 for creative writing) |
+| Inkling-2-Mini (content mode until 6 Dec): prefill @12K tokens / generation | 2,111 tok/s / 79–88 tok/s (≈58 for creative writing) |
+| Qwen4-35B-A3B on llama.cpp (content mode since 6 Dec): prefill @12K / generation | 1,143 tok/s (10.7 s to first token) / ~51 tok/s |
 | Qwen3.8-Flash-Next: prefill @12K / code generation | 1,661 tok/s / ~77 tok/s (43–51 for prose; published: 1,739 / 59) |
 | Qwen-Image 2512 + 4-step Lightning LoRA, 768×1344 | 12–13 s per image warm; 46 s for the first one after a restart |
 | LTX-2.3 22B distilled, image→video with sound, 768×1344 | 4 s clip in 288 s; 8 s clip (longest narration) in 1,372 s — time grows faster than length; peak ~109–110 GB either way |
-| content-gen `story`, 7 scenes, all local | ~3.5 min; ~8 min with `--animate 1` (a 4 s opening scene) |
+| content-gen `video`, all local | 60 s drama ~9 min, 30 s story ~3 min (Qwen4); ~8 min more with `--animate 1` (a 4 s opening scene) |
+
+### Qwen4-35B-A3B as the content model (6 Dec 2026)
+
+Qwen4-35B-A3B (Apache-2.0, released 4 Dec) replaced Inkling-2-Mini in content
+mode because it writes better scripts faster and can **see images**, so
+content-gen's photo tools no longer send pictures to Gemini.
+
+- **Build:** ggml-org's Q4_K_M (32.9 GB) + MTP draft + Q8_0 vision projector,
+  on llama.cpp build 13004 (Qwen4 support landed in PR #33626, 3 Dec; the
+  box's previous build 12912 couldn't load it). Q8_0 (49 GB) would not leave
+  room for ComfyUI.
+- **Its ~20B-parameter n-gram table** (`per_layer_token_embd`) stays on the SSD:
+  `-lm mmap -lzm on -ot per_layer_token_embd=CPU`. Loaded, the server uses
+  ~30 GB, and content mode peaked at **113 GB of GPU memory** while ComfyUI drew
+  pictures (Inkling's mode: ~100 GB), with no swapping and no OOM kills.
+- **Speed (`bench-llm.py`):** 51.5 tok/s writing a short answer; a ~12K-token
+  prompt read at 1,143 tok/s (10.7 s to first token), then 51 tok/s. Slower per
+  token than Inkling on Gufo (79–88 / 2,111), but it thinks far less: content-gen's
+  scripts took 28–46 s instead of ~130 s.
+- **Quality:** on the same three Create Video requests it got the lesson's
+  math right (8-bit −5 = 1111 1011, checked backwards), wrote a drama with a
+  real compromise, and gave the kids' story a clearer plot than Inkling.
+  Reading a frame: an accurate description in 19 s; the Outfit Reader end to
+  end in 10 s.
+- **Reasoning levels are `low` / `high` / `xhigh`** (no `medium`: the server
+  answers HTTP 400). content-gen falls back to the nearest level.
+- **Gufo 0.40 has a Qwen4 loader** but only takes the bundle it pins (Unsloth
+  UD-Q4_K_XL + a BF16 vision file, 39 GB): it refuses ggml-org's Q8_0 vision
+  file. `download-qwen4.sh gufo` fetches that bundle, to compare speeds.
 
 ### Qwen3.8-Flash-Next at deep context (5 Dec 2026)
 
@@ -128,7 +158,7 @@ Projects can also run directly on the box (content-gen was tested on Fedora
 tunnel or `strix` client is needed. Switch modes with
 `~/strix-setup/llm-switch.sh MODE`. For example, content-gen's `.env` on the
 box would use `ANIMATE_BEFORE_CMD=~/strix-setup/llm-switch.sh video` and
-`ANIMATE_AFTER_CMD=~/strix-setup/llm-switch.sh inkling`.
+`ANIMATE_AFTER_CMD=~/strix-setup/llm-switch.sh content`.
 
 ## Rebuilding from scratch
 
@@ -136,18 +166,18 @@ box would use `ANIMATE_BEFORE_CMD=~/strix-setup/llm-switch.sh video` and
 2. `sudo bash box/host-setup.sh`, then `sudo reboot`. Check it with
    `cat /proc/cmdline` (look for `ttm.pages_limit`) and `tuned-adm active`
    (should say `accelerator-performance`).
-3. `bash box/install.sh`. Downloads total ~265 GB: LLMs 133 GB, image model
+3. `bash box/install.sh`. Downloads total ~280 GB: LLMs 150 GB, image model
    51 GB, video model 57 GB, containers 23 GB. On the original phone hotspot
    (~3–4 MB/s) that takes about a day; the downloads resume after drops and
    reboots. Follow progress with `tail -f ~/strix-setup/download-*.log`.
-4. When `~/strix-setup/llm-download.done` and `comfy-download.done` both
-   exist, run `~/strix-setup/llm-switch.sh inkling`.
+4. When `~/strix-setup/llm-download.done`, `qwen4-ggml-download.done` and
+   `comfy-download.done` all exist, run `~/strix-setup/llm-switch.sh content`.
 
 ## Things we learned the hard way
 
 - **`--disable-mmap` (kyuz0's ComfyUI default) runs out of memory next to an LLM.**
   ComfyUI copied each model into ~49 GB of RAM before the GPU copy, and the
-  kernel killed it while it loaded Qwen-Image beside Inkling. Without the
+  kernel killed it while it loaded Qwen-Image beside the content LLM (Inkling then). Without the
   flag, ComfyUI's own memory is 2.3 GB and the first image loads in 46 s
   instead of 86 s. We saw none of the ">64 GB mmap is slow" problem with
   these models.
@@ -188,7 +218,7 @@ box would use `ANIMATE_BEFORE_CMD=~/strix-setup/llm-switch.sh video` and
   journal shows 8 refusals (30 Nov–3 Dec), and each one ended that turn. Since
   5 Dec, `gufo-qwen` passes `--max-request-bytes 67108864` (64 MiB). It's a
   server option, so it goes before `llm`. A 16 MB request with an image now gets
-  an answer in 7 s. `gufo-inkling` still has the 8 MiB default. Find refusals with
+  an answer in 7 s. Find refusals with
   `journalctl --user -u gufo-qwen | grep payload_too_large`.
 - **Parallel agents at deep context take turns on one session** (`--sessions 1`). On
   30 Nov, three ~135–220K conversations shared only a 14K prefix. Each
@@ -207,7 +237,7 @@ shows connection drops. On the box:
 ~/strix-setup/llm-switch.sh status                  # what's running
 iw dev wlp99s0 get power_save                       # must say "off" (see above)
 ping -c 40 -i 0.25 $(ip route | awk '/default/{print $3; exit}')   # packet loss to the router
-journalctl --user -u comfyui -n 50                  # ComfyUI log (same for gufo-inkling / gufo-qwen)
+journalctl --user -u comfyui -n 50                  # ComfyUI log (same for llama-qwen4 / gufo-qwen)
 journalctl -k | grep -i "killed process"            # did something run out of memory?
 free -g                                             # memory in use
 curl -s 127.0.0.1:18080/v1/models                   # which LLM is loaded
@@ -215,5 +245,5 @@ nvtop                                               # live GPU use
 ```
 
 If content-gen says the LLM is unreachable right after an `--animate` run
-that failed, the restore step may not have run. Run `strix inkling`, or on
-the box `~/strix-setup/llm-switch.sh inkling`.
+that failed, the restore step may not have run. Run `strix content`, or on
+the box `~/strix-setup/llm-switch.sh content`.

@@ -1,7 +1,7 @@
 #!/bin/bash
-# Usage: llm-switch.sh qwen|inkling|video|status
-#   qwen    -> Qwen3.8-Flash-Next alone (~115 GB; stops Inkling and ComfyUI)
-#   inkling -> Inkling-2-Mini + ComfyUI (content pipeline: text + images, ~100 GB)
+# Usage: llm-switch.sh qwen|content|video|status   (inkling = old name for content)
+#   qwen    -> Qwen3.8-Flash-Next alone (~115 GB; stops content mode and ComfyUI)
+#   content -> Qwen4-35B-A3B + ComfyUI (content pipeline: text, images in and out; peaks ~113 GB)
 #   video   -> ComfyUI alone (LTX-2.3 BF16 video peaks at ~110 GB; stops the LLMs)
 COMFY=http://127.0.0.1:8188
 free_comfy() {   # make ComfyUI drop cached models, then wait until the RAM is really back
@@ -15,10 +15,10 @@ free_comfy() {   # make ComfyUI drop cached models, then wait until the RAM is r
   echo "warning: ComfyUI still holds memory after 30 s" >&2
 }
 case "$1" in
-  qwen)    systemctl --user start gufo-qwen ;;
-  inkling) free_comfy 60; systemctl --user start gufo-inkling comfyui ;;
-  video)   systemctl --user stop gufo-inkling gufo-qwen; systemctl --user start comfyui ;;
-  status)  ;;
-  *) echo "usage: $0 qwen|inkling|video|status"; exit 1 ;;
+  qwen)            systemctl --user start gufo-qwen ;;
+  content|inkling) free_comfy 60; systemctl --user start llama-qwen4 comfyui ;;
+  video)           systemctl --user stop llama-qwen4 gufo-qwen; systemctl --user start comfyui ;;
+  status)          ;;
+  *) echo "usage: $0 qwen|content|video|status"; exit 1 ;;
 esac
-for s in gufo-qwen gufo-inkling comfyui; do printf '%-14s %s\n' "$s" "$(systemctl --user is-active $s)"; done
+for s in gufo-qwen llama-qwen4 comfyui; do printf '%-14s %s\n' "$s" "$(systemctl --user is-active $s)"; done

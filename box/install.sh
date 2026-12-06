@@ -13,7 +13,7 @@ COMFY_IMG=docker.io/kyuz0/amd-strix-halo-comfyui:latest
 
 mkdir -p "$SETUP" "$UNITS" ~/models ~/comfy-models ~/comfy-outputs ~/.cache/gufo-qwen
 install -m 755 "$HERE"/scripts/*.sh "$SETUP"/
-install -m 644 "$HERE"/scripts/*.py "$SETUP"/
+install -m 644 "$HERE"/scripts/*.py "$HERE"/scripts/*.files "$SETUP"/
 install -m 644 "$HERE"/systemd/*.service "$HERE"/systemd/*.timer "$UNITS"/
 echo "scripts -> $SETUP, units -> $UNITS"
 
@@ -36,5 +36,5 @@ systemctl --user start --no-block llm-download.service comfy-download.service
 systemctl --user start comfy-cleanup.timer
 echo
 echo "Installed. Model downloads run in the background:"
-echo "  tail -f $SETUP/download-llms.log $SETUP/download-comfy.log"
-echo "When they finish:  $SETUP/llm-switch.sh inkling   (then: status | qwen | video)"
+echo "  tail -f $SETUP/download-llms.log $SETUP/download-qwen4.log $SETUP/download-comfy.log"
+echo "When they finish:  $SETUP/llm-switch.sh content   (then: status | qwen | video)"

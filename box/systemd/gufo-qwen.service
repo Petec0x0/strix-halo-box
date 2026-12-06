@@ -1,7 +1,7 @@
 [Unit]
 Description=Gufo: Qwen3.8-Flash-Next UD-Q4_K_XL + MTP + vision (OpenAI API on 127.0.0.1:18080)
 After=network-online.target
-Conflicts=gufo-inkling.service comfyui.service
+Conflicts=llama-qwen4.service comfyui.service
 
 [Service]
 ExecStartPre=-/usr/bin/podman rm -f gufo-qwen
