@@ -1,0 +1,28 @@
+[Unit]
+Description=llama.cpp: Qwen3.8-27B Q8_0 dense + MTP + vision, 131K ctx (RE deep reasoner on 127.0.0.1:18081)
+After=network-online.target
+Conflicts=gufo-qwen.service llama-qwen4.service comfyui.service tts.service
+
+[Service]
+ExecStartPre=-/usr/bin/podman rm -f llama-qwen38-27b
+# Secondary dense deep-reasoning model in dual-RE mode (~36-40 GB GPU RAM).
+# Runs side-by-side with llama-qwen4-q8 on :18080 (~88 GB combined out of 124 GB).
+ExecStart=/usr/bin/podman run --rm --init --name llama-qwen38-27b \
+  --device /dev/kfd --device /dev/dri --group-add keep-groups --ipc=host \
+  --security-opt label=disable --userns=keep-id \
+  -p 127.0.0.1:18081:8080 \
+  -v %h/models/Qwen3.8-27B-GGUF:/models/target:ro \
+  docker.io/kyuz0/amd-strix-halo-toolboxes:rocm-10.0_20261205T070025 \
+  llama-server --host 0.0.0.0 --port 8080 -a Qwen3.8-27B-Q8_0 \
+  -m /models/target/Qwen3.8-27B-Q8_0.gguf \
+  --mmproj /models/target/mmproj-BF16.gguf \
+  -ngl 99 -fa on -c 131072 -ctk q8_0 -ctv q8_0 --jinja \
+  --spec-type draft-mtp -md /models/target/MTP/mtp-Qwen3.8-27B-Q4_0.gguf --spec-draft-n-max 2 \
+  --temp 1.0 --top-p 0.95 --top-k 20 --min-p 0.0
+ExecStop=/usr/bin/podman stop -t 15 llama-qwen38-27b
+SuccessExitStatus=137 143
+Restart=on-failure
+RestartSec=20
+
+[Install]
+WantedBy=default.target

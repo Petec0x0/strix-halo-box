@@ -1,7 +1,7 @@
 [Unit]
 Description=ComfyUI (kyuz0 Strix Halo toolbox) on 127.0.0.1:8188
 After=network-online.target
-Conflicts=gufo-qwen.service
+Conflicts=gufo-qwen.service llama-qwen4-q8.service llama-qwen38-27b.service
 
 [Service]
 ExecStartPre=-/usr/bin/podman rm -f comfyui

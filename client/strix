@@ -4,10 +4,12 @@
 #
 #   strix status              what's loaded, tunnel state, box memory
 #   strix qwen                switch to Qwen3.8 for coding, wait until it answers
+#   strix re                  switch to dual-RE mode (Qwen4 Q8_0 :18080 + Qwen3.8-27B Q8_0 :18081)
 #   strix content             back to Qwen4 + ComfyUI (content-gen's mode; old name: inkling)
 #   strix video               ComfyUI alone (LTX video)
 #   strix code [args]         ensure Qwen, then open opencode on it here
 #                             (strix code run "msg" for a one-shot prompt)
+#   strix re-code [args]      ensure dual-RE mode, then open opencode on Qwen4 Q8_0 here
 #   strix tunnel [start|stop|status]
 #   strix opencode-config     print the opencode provider block for your global config
 #   strix delete-files <sha256>...  delete the box's copies of these files (content-gen)
@@ -25,9 +27,12 @@ BOX_USER="${STRIX_USER:-$(conf_get STRIX_USER)}"
 KEY="${STRIX_KEY:-$(conf_get STRIX_KEY)}"
 KEY="${KEY/#\~/$HOME}"
 LLM_URL=http://127.0.0.1:18080/v1
+DEEP_LLM_URL=http://127.0.0.1:18081/v1
 COMFY_URL=http://127.0.0.1:8188
 QWEN_ID=Qwen3.8-Flash-Next-UD-Q4_K_XL
 CONTENT_ID=Qwen4-35B-A3B
+RE_PRIMARY_ID=Qwen4-35B-A3B-Q8_0
+RE_DEEP_ID=Qwen3.8-27B-Q8_0
 PID_FILE="$STATE/tunnel.pid"
 LOG_FILE="$STATE/tunnel.log"
 
@@ -54,7 +59,7 @@ try:
 except Exception:
     pass" 2>/dev/null || true
 }
-loaded_model() { json "$LLM_URL/models" "d['data'][0]['id']"; }
+loaded_model() { json "${1:-$LLM_URL}/models" "d['data'][0]['id']"; }
 comfy_up() { [ -n "$(json "$COMFY_URL/system_stats" "'up'")" ]; }
 comfy_busy() { local n; n=$(json "$COMFY_URL/queue" "len(d['queue_running']) + len(d['queue_pending'])"); echo "${n:-0}"; }
 
@@ -108,7 +113,7 @@ tunnel_run() {   # the background loop started by tunnel_start
   while true; do
     echo "[$(date '+%F %T')] connecting to $BOX_USER@$BOX_HOST"
     ssh -N -i "$KEY" -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 \
-        -o ServerAliveCountMax=3 -L 18080:127.0.0.1:18080 -L 8188:127.0.0.1:8188 -L 8189:127.0.0.1:8189 \
+        -o ServerAliveCountMax=3 -L 18080:127.0.0.1:18080 -L 18081:127.0.0.1:18081 -L 8188:127.0.0.1:8188 -L 8189:127.0.0.1:8189 \
         "$BOX_USER@$BOX_HOST" &
     wait $! || true
     echo "[$(date '+%F %T')] tunnel dropped, retrying in 5 s"
@@ -121,12 +126,13 @@ tunnel_run() {   # the background loop started by tunnel_start
 mode_ready() {
   case "$1" in
     qwen)    [ "$(loaded_model)" = "$QWEN_ID" ] ;;
+    re)      [ "$(loaded_model "$LLM_URL")" = "$RE_PRIMARY_ID" ] && [ "$(loaded_model "$DEEP_LLM_URL")" = "$RE_DEEP_ID" ] ;;
     content) [ "$(loaded_model)" = "$CONTENT_ID" ] && comfy_up ;;
     video)   [ -z "$(loaded_model)" ] && comfy_up ;;
   esac
 }
 
-unit_of() { case "$1" in content) echo llama-qwen4 ;; video) echo comfyui ;; *) echo "gufo-$1" ;; esac; }
+unit_of() { case "$1" in content) echo llama-qwen4 ;; video) echo comfyui ;; re) echo "llama-qwen4-q8 -u llama-qwen38-27b" ;; *) echo "gufo-$1" ;; esac; }
 
 switch_mode() {
   local mode=$1 limit=180 start busy
@@ -138,7 +144,7 @@ switch_mode() {
   fi
   say "switching the box to $mode..."
   box "~/strix-setup/llm-switch.sh $mode" >/dev/null
-  [ "$mode" = qwen ] && limit=300
+  { [ "$mode" = qwen ] || [ "$mode" = re ]; } && limit=300
   start=$(date +%s)
   until mode_ready "$mode"; do
     [ $(( $(date +%s) - start )) -gt "$limit" ] &&
@@ -154,25 +160,35 @@ opencode_provider() {   # the provider block, as JSON
 {
   "strix": {
     "npm": "@ai-sdk/openai-compatible",
-    "name": "Strix Halo (Gufo)",
+    "name": "Strix Halo (Primary :18080)",
     "options": { "baseURL": "$LLM_URL" },
     "models": {
-      "$CONTENT_ID": { "name": "Qwen4 35B-A3B (Strix Halo, content mode)", "limit": { "context": 131072, "output": 32768 } },
-      "$QWEN_ID": { "name": "Qwen3.8 Flash Next (Strix Halo)", "limit": { "context": 262144, "output": 32768 } }
+      "$RE_PRIMARY_ID": { "name": "Qwen4 35B-A3B Q8_0 (Strix Halo, re mode)", "limit": { "context": 262144, "output": 32768 } },
+      "$CONTENT_ID": { "name": "Qwen4 35B-A3B Q4_K_M (Strix Halo, content mode)", "limit": { "context": 131072, "output": 32768 } },
+      "$QWEN_ID": { "name": "Qwen3.8 Flash Next (Strix Halo, qwen mode)", "limit": { "context": 262144, "output": 32768 } }
+    }
+  },
+  "strix-deep": {
+    "npm": "@ai-sdk/openai-compatible",
+    "name": "Strix Halo (Deep RE :18081)",
+    "options": { "baseURL": "$DEEP_LLM_URL" },
+    "models": {
+      "$RE_DEEP_ID": { "name": "Qwen3.8 27B Q8_0 Dense (Strix Halo, re mode)", "limit": { "context": 131072, "output": 32768 } }
     }
   }
 }
 JSON
 }
 
-code() {
+code_with() {
+  local default_model=$1; shift
   # opencode v2's TUI has no --model flag and its shared background server
   # ignores per-call config, so: a private --standalone server plus an extra
   # config (provider + default model) merged over the user's own. Works on a
   # PC with no opencode setup at all, and leaves the global default alone.
   mkdir -p "$STATE"
-  local cfg="$STATE/opencode-qwen.json"
-  { echo "{ \"\$schema\": \"https://opencode.ai/config.json\", \"model\": \"strix/$QWEN_ID\","
+  local cfg="$STATE/opencode-strix.json"
+  { echo "{ \"\$schema\": \"https://opencode.ai/config.json\", \"model\": \"$default_model\","
     echo "  \"provider\": $(opencode_provider) }"; } > "$cfg"
   command -v opencode >/dev/null || die "opencode isn't installed (https://opencode.ai)"
   if [ "${1:-}" = run ]; then shift; OPENCODE_CONFIG="$cfg" exec opencode run --standalone "$@"
@@ -180,7 +196,7 @@ code() {
 }
 
 status() {
-  local pid m
+  local pid m m2
   if port_open 18080; then
     if pid=$(managed_pid); then echo "tunnel     up (strix background tunnel, pid $pid)"
     else echo "tunnel     up (started by hand)"; fi
@@ -189,7 +205,8 @@ status() {
     echo "$out" | awk '/^Mem:/{print "memory     " $3 " of " $2 " GB used"; next} {print}'
   else echo "box        unreachable: ${out%%$'\n'*}"; fi
   if port_open 18080; then
-    m=$(loaded_model); echo "LLM        ${m:-none answering}"
+    m=$(loaded_model "$LLM_URL"); echo "LLM :18080 ${m:-none answering}"
+    m2=$(loaded_model "$DEEP_LLM_URL"); [ -n "$m2" ] && echo "LLM :18081 $m2"
     if comfy_up; then echo "ComfyUI    up, $(comfy_busy) job(s) queued/running"; else echo "ComfyUI    not answering"; fi
   fi
 }
@@ -203,9 +220,11 @@ cmd="${1:-help}"; shift || true
 case "$cmd" in
   status)  status ;;
   qwen)    switch_mode qwen; say "in a project folder run: strix code   (or pick strix/$QWEN_ID with /models in opencode)" ;;
+  re|dual-re) switch_mode re; say "dual-RE ready: :18080 ($RE_PRIMARY_ID) + :18081 ($RE_DEEP_ID). Run: strix re-code" ;;
   content|inkling) switch_mode content ;;
   video)   switch_mode video ;;
-  code)    switch_mode qwen; code "$@" ;;
+  code)    switch_mode qwen; code_with "strix/$QWEN_ID" "$@" ;;
+  re-code) switch_mode re; code_with "strix/$RE_PRIMARY_ID" "$@" ;;
   tunnel)
     case "${1:-start}" in
       start)  tunnel_start; port_open 18080 && say "tunnel is up" ;;

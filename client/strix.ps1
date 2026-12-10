@@ -5,6 +5,8 @@
 .DESCRIPTION
   The box runs one "mode" at a time (only one fits in its 128 GB):
     qwen     Qwen3.8-Flash-Next for coding (opencode model strix/Qwen3.8-Flash-Next-UD-Q4_K_XL)
+    re       Dual-model RE stack: Qwen4-35B-A3B Q8_0 (:18080, 262K) +
+             Qwen3.8-27B Q8_0 (:18081, 131K) running side-by-side (alias: dual-re)
     content  Qwen4-35B-A3B + ComfyUI images: what content-gen uses (boot default;
              old name: inkling)
     video    ComfyUI alone, for LTX-2.3 video clips
@@ -13,11 +15,14 @@
   after sleep or Wi-Fi drops) and waits until the model is really loaded.
 
     strix status              what's loaded, tunnel state, box memory
-    strix qwen                switch to Qwen and wait until it answers (~70 s)
+    strix qwen                switch to Qwen3.8-Flash-Next and wait until it answers (~70 s)
+    strix re                  switch to dual-RE mode (Qwen4 Q8_0 + Qwen3.8-27B Q8_0)
     strix content             switch back to Qwen4 + ComfyUI (strix inkling still works)
     strix video               ComfyUI alone (content-gen --animate does this itself)
     strix code [args]         ensure Qwen, then open opencode on it in this folder
                               (strix code run "msg" for a one-shot prompt)
+    strix re-code [args]      ensure dual-RE mode, then open opencode on Qwen4 Q8_0
+                              (with strix-deep/Qwen3.8-27B-Q8_0 available via /models)
     strix tunnel [start|stop|status]
     strix opencode-config     print the opencode provider block for your global config
     strix delete-files <sha256>...
@@ -43,10 +48,13 @@ $BoxHost = if ($env:STRIX_HOST) { $env:STRIX_HOST } else { Get-Conf 'STRIX_HOST'
 $BoxUser = if ($env:STRIX_USER) { $env:STRIX_USER } else { Get-Conf 'STRIX_USER' }
 $Key     = if ($env:STRIX_KEY)  { $env:STRIX_KEY }  else { Get-Conf 'STRIX_KEY' }
 if ($Key -and $Key.StartsWith('~')) { $Key = Join-Path $env:USERPROFILE $Key.Substring(1).TrimStart('/', '\') }
-$LlmUrl   = 'http://127.0.0.1:18080/v1'
-$ComfyUrl = 'http://127.0.0.1:8188'
-$QwenId    = 'Qwen3.8-Flash-Next-UD-Q4_K_XL'
-$ContentId = 'Qwen4-35B-A3B'
+$LlmUrl       = 'http://127.0.0.1:18080/v1'
+$DeepLlmUrl   = 'http://127.0.0.1:18081/v1'
+$ComfyUrl     = 'http://127.0.0.1:8188'
+$QwenId       = 'Qwen3.8-Flash-Next-UD-Q4_K_XL'
+$ContentId    = 'Qwen4-35B-A3B'
+$RePrimaryId  = 'Qwen4-35B-A3B-Q8_0'
+$ReDeepId     = 'Qwen3.8-27B-Q8_0'
 $StateDir = Join-Path $env:LOCALAPPDATA 'strix'
 $PidFile  = Join-Path $StateDir 'tunnel.pid'
 $LogFile  = Join-Path $StateDir 'tunnel.log'
@@ -81,8 +89,8 @@ function Get-Json([string]$url, [int]$timeout = 5) {
     try { return Invoke-RestMethod -Uri $url -TimeoutSec $timeout -UseBasicParsing } catch { return $null }
 }
 
-function Get-LoadedModel {
-    $m = Get-Json "$LlmUrl/models"
+function Get-LoadedModel([string]$url = $LlmUrl) {
+    $m = Get-Json "$url/models"
     if ($m -and $m.data) { return [string]$m.data[0].id }
     return $null
 }
@@ -147,7 +155,7 @@ function Invoke-TunnelLoop {   # runs hidden, started by Start-Tunnel
     while ($true) {
         Add-Content $LogFile "[$(Get-Date -Format s)] connecting to $BoxUser@$BoxHost"
         & ssh -N -i $Key -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 `
-            -o ServerAliveCountMax=3 -L 18080:127.0.0.1:18080 -L 8188:127.0.0.1:8188 -L 8189:127.0.0.1:8189 "$BoxUser@$BoxHost" 2>&1 |
+            -o ServerAliveCountMax=3 -L 18080:127.0.0.1:18080 -L 18081:127.0.0.1:18081 -L 8188:127.0.0.1:8188 -L 8189:127.0.0.1:8189 "$BoxUser@$BoxHost" 2>&1 |
             ForEach-Object { Add-Content $LogFile "[$(Get-Date -Format s)] ssh: $_" }   # plain text, not PS error records
         Add-Content $LogFile "[$(Get-Date -Format s)] tunnel dropped (exit $LASTEXITCODE), retrying in 5 s"
         Start-Sleep -Seconds 5
@@ -159,6 +167,7 @@ function Invoke-TunnelLoop {   # runs hidden, started by Start-Tunnel
 function Test-ModeReady([string]$mode) {
     switch ($mode) {
         'qwen'    { return (Get-LoadedModel) -eq $QwenId }
+        're'      { return ((Get-LoadedModel $LlmUrl) -eq $RePrimaryId) -and ((Get-LoadedModel $DeepLlmUrl) -eq $ReDeepId) }
         'content' { return ((Get-LoadedModel) -eq $ContentId) -and (Test-ComfyUp) }
         'video'   { return (-not (Get-LoadedModel)) -and (Test-ComfyUp) }
     }
@@ -174,11 +183,17 @@ function Switch-Mode([string]$mode) {
     }
     Write-Step "switching the box to $mode..."
     Invoke-Box "~/strix-setup/llm-switch.sh $mode" | Out-Null
-    $limit = if ($mode -eq 'qwen') { 300 } else { 180 }
+    $limit = if ($mode -in 'qwen', 're') { 300 } else { 180 }
     $sw = [Diagnostics.Stopwatch]::StartNew()
     while (-not (Test-ModeReady $mode)) {
         if ($sw.Elapsed.TotalSeconds -gt $limit) {
-            throw "$mode didn't answer within $limit s. On the box: journalctl --user -u $(switch ($mode) { content { llama-qwen4 } video { comfyui } default { "gufo-$mode" } }) -n 30"
+            $unitHint = switch ($mode) {
+                'content' { 'llama-qwen4' }
+                'video'   { 'comfyui' }
+                're'      { 'llama-qwen4-q8 -u llama-qwen38-27b' }
+                default   { "gufo-$mode" }
+            }
+            throw "$mode didn't answer within $limit s. On the box: journalctl --user -u $unitHint -n 30"
         }
         Write-Host -NoNewline '.'
         Start-Sleep -Seconds 3
@@ -192,27 +207,36 @@ function Get-OpencodeProvider {   # the provider block, as JSON
 {
   "strix": {
     "npm": "@ai-sdk/openai-compatible",
-    "name": "Strix Halo (Gufo)",
+    "name": "Strix Halo (Primary :18080)",
     "options": { "baseURL": "$LlmUrl" },
     "models": {
-      "$ContentId": { "name": "Qwen4 35B-A3B (Strix Halo, content mode)", "limit": { "context": 131072, "output": 32768 } },
-      "$QwenId": { "name": "Qwen3.8 Flash Next (Strix Halo)", "limit": { "context": 262144, "output": 32768 } }
+      "$RePrimaryId": { "name": "Qwen4 35B-A3B Q8_0 (Strix Halo, re mode)", "limit": { "context": 262144, "output": 32768 } },
+      "$ContentId": { "name": "Qwen4 35B-A3B Q4_K_M (Strix Halo, content mode)", "limit": { "context": 131072, "output": 32768 } },
+      "$QwenId": { "name": "Qwen3.8 Flash Next (Strix Halo, qwen mode)", "limit": { "context": 262144, "output": 32768 } }
+    }
+  },
+  "strix-deep": {
+    "npm": "@ai-sdk/openai-compatible",
+    "name": "Strix Halo (Deep RE :18081)",
+    "options": { "baseURL": "$DeepLlmUrl" },
+    "models": {
+      "$ReDeepId": { "name": "Qwen3.8 27B Q8_0 Dense (Strix Halo, re mode)", "limit": { "context": 131072, "output": 32768 } }
     }
   }
 }
 "@
 }
 
-function Invoke-OpencodeOnQwen([object[]]$opencodeArgs) {
+function Invoke-OpencodeOnModel([string]$defaultModel, [object[]]$opencodeArgs) {
     # opencode v2's TUI has no --model flag, and its shared background server
     # ignores per-call config. So: a private --standalone server, plus an extra
     # config (provider + default model) merged over your own. Works on a PC with
     # no opencode setup at all, and leaves your global default model alone.
     if (-not (Get-Command opencode -ErrorAction SilentlyContinue)) { throw "opencode isn't installed (https://opencode.ai)" }
     New-Item -ItemType Directory -Force -Path $StateDir | Out-Null
-    $cfg = Join-Path $StateDir 'opencode-qwen.json'
-    Set-Content -Path $cfg -Encoding ASCII -Value ('{ "$schema": "https://opencode.ai/config.json", "model": "strix/' +
-        $QwenId + '", "provider": ' + (Get-OpencodeProvider) + ' }')
+    $cfg = Join-Path $StateDir 'opencode-strix.json'
+    Set-Content -Path $cfg -Encoding ASCII -Value ('{ "$schema": "https://opencode.ai/config.json", "model": "' +
+        $defaultModel + '", "provider": ' + (Get-OpencodeProvider) + ' }')
     $old = $env:OPENCODE_CONFIG
     $env:OPENCODE_CONFIG = $cfg
     try {
@@ -240,8 +264,10 @@ function Show-Status {
         }
     } catch { Write-Host "box        unreachable: $($_.Exception.Message.Split("`n")[0])" }
     if ($l) {
-        $m = Get-LoadedModel
-        Write-Host ("LLM        {0}" -f $(if ($m) { $m } else { 'none answering' }))
+        $m = Get-LoadedModel $LlmUrl
+        Write-Host ("LLM :18080 {0}" -f $(if ($m) { $m } else { 'none answering' }))
+        $m2 = Get-LoadedModel $DeepLlmUrl
+        if ($m2) { Write-Host ("LLM :18081 {0}" -f $m2) }
         $comfy = if (Test-ComfyUp) { "up, $(Get-ComfyBusy) job(s) queued/running" } else { 'not answering' }
         Write-Host "ComfyUI    $comfy"
     }
@@ -253,9 +279,14 @@ switch ($cmd) {
         Switch-Mode 'qwen'
         Write-Step "in a project folder run: strix code   (or in opencode pick strix/$QwenId with /models)"
     }
+    { $_ -in 're', 'dual-re' } {
+        Switch-Mode 're'
+        Write-Step "dual-RE ready: :18080 ($RePrimaryId) + :18081 ($ReDeepId). Run: strix re-code"
+    }
     { $_ -in 'content', 'inkling' } { Switch-Mode 'content' }
     'video'      { Switch-Mode 'video' }
-    'code'       { Switch-Mode 'qwen'; Invoke-OpencodeOnQwen $rest }
+    'code'       { Switch-Mode 'qwen'; Invoke-OpencodeOnModel "strix/$QwenId" $rest }
+    're-code'    { Switch-Mode 're'; Invoke-OpencodeOnModel "strix/$RePrimaryId" $rest }
     'tunnel'     {
         $sub = if ($rest.Count -gt 0) { $rest[0] } else { 'start' }
         switch ($sub) {

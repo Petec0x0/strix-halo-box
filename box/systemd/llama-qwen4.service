@@ -1,7 +1,7 @@
 [Unit]
 Description=llama.cpp: Qwen4-35B-A3B Q4_K_M + MTP + vision, content mode next to ComfyUI (OpenAI API on 127.0.0.1:18080)
 After=network-online.target
-Conflicts=gufo-qwen.service
+Conflicts=gufo-qwen.service llama-qwen4-q8.service llama-qwen38-27b.service
 
 [Service]
 ExecStartPre=-/usr/bin/podman rm -f llama-qwen4

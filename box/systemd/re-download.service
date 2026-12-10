@@ -1,0 +1,15 @@
+[Unit]
+Description=Download: dual-RE models (Qwen4-35B-A3B Q8_0 + Qwen3.8-27B Q8_0, ~80 GB new)
+After=network-online.target
+ConditionPathExists=!%h/strix-setup/re-download.done
+
+[Service]
+Type=simple
+ExecStart=/bin/bash -c 'bash %h/strix-setup/download-re.sh >> %h/strix-setup/download-re.log 2>&1'
+Restart=on-failure
+# exit 2 = permanent error (missing file, access denied): do not retry
+RestartPreventExitStatus=2
+RestartSec=120
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,30 @@
+[Unit]
+Description=llama.cpp: Qwen4-35B-A3B Q8_0 + MTP + vision, 262K ctx (RE primary on 127.0.0.1:18080)
+After=network-online.target
+Conflicts=gufo-qwen.service llama-qwen4.service comfyui.service tts.service
+
+[Service]
+ExecStartPre=-/usr/bin/podman rm -f llama-qwen4-q8
+# Primary fast agent in dual-RE mode (~48-52 GB GPU RAM; the ~20B engram table stays
+# memory-mapped from SSD via -lm mmap -lzm on -ot per_layer_token_embd=CPU, leaving
+# ample headroom for llama-qwen38-27b on :18081).
+ExecStart=/usr/bin/podman run --rm --init --name llama-qwen4-q8 \
+  --device /dev/kfd --device /dev/dri --group-add keep-groups --ipc=host \
+  --security-opt label=disable --userns=keep-id \
+  -p 127.0.0.1:18080:8080 \
+  -v %h/models/Qwen4-35B-A3B-GGUF:/models/target:ro \
+  docker.io/kyuz0/amd-strix-halo-toolboxes:rocm-10.0_20261205T070025 \
+  llama-server --host 0.0.0.0 --port 8080 -a Qwen4-35B-A3B-Q8_0 \
+  -m /models/target/Qwen4-35B-A3B-Q8_0-00001-of-00003.gguf \
+  --mmproj /models/target/mmproj-Qwen4-35B-A3B-Q8_0.gguf \
+  -ngl 99 -fa on -c 262144 -ctk q8_0 -ctv q8_0 --jinja \
+  -lm mmap -lzm on -ot per_layer_token_embd=CPU \
+  --spec-type draft-mtp -md /models/target/mtp-Qwen4-35B-A3B-Q8_0.gguf --spec-draft-n-max 2 \
+  --temp 1.0 --top-p 0.95 --top-k 20 --min-p 0.0
+ExecStop=/usr/bin/podman stop -t 15 llama-qwen4-q8
+SuccessExitStatus=137 143
+Restart=on-failure
+RestartSec=20
+
+[Install]
+WantedBy=default.target

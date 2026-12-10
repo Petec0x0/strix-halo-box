@@ -46,11 +46,11 @@ fi
 systemctl --user daemon-reload
 # Downloads (skip once done), the content pipeline (Qwen4 + ComfyUI + tts) at boot,
 # and the daily output cleanup. gufo-qwen is started on demand by llm-switch.sh.
-systemctl --user enable llm-download.service comfy-download.service \
+systemctl --user enable llm-download.service comfy-download.service re-download.service \
   llama-qwen4.service comfyui.service tts.service comfy-cleanup.timer
-systemctl --user start --no-block llm-download.service comfy-download.service
+systemctl --user start --no-block llm-download.service comfy-download.service re-download.service
 systemctl --user start comfy-cleanup.timer
 echo
 echo "Installed. Model downloads run in the background:"
-echo "  tail -f $SETUP/download-llms.log $SETUP/download-qwen4.log $SETUP/download-comfy.log ~/tts-models/get.log"
-echo "When they finish:  $SETUP/llm-switch.sh content   (then: status | qwen | video)"
+echo "  tail -f $SETUP/download-llms.log $SETUP/download-qwen4.log $SETUP/download-re.log $SETUP/download-comfy.log ~/tts-models/get.log"
+echo "When they finish:  $SETUP/llm-switch.sh content   (then: status | qwen | re | video)"

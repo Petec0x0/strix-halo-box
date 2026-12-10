@@ -2,7 +2,7 @@
 Description=Natural speech (Qwen3-TTS VoiceDesign) for content-gen on 127.0.0.1:8189
 After=network-online.target
 # Qwen mode needs the whole box; video mode stops this too (llm-switch.sh).
-Conflicts=gufo-qwen.service
+Conflicts=gufo-qwen.service llama-qwen4-q8.service llama-qwen38-27b.service
 
 [Service]
 ExecStartPre=-/usr/bin/podman rm -f tts

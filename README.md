@@ -17,7 +17,8 @@ client the same two ports appear:
 
 | Local port | What |
 |---|---|
-| `http://127.0.0.1:18080/v1` | The loaded LLM (OpenAI-compatible: chat completions, tool calls, vision on Qwen) |
+| `http://127.0.0.1:18080/v1` | Primary loaded LLM (OpenAI-compatible: chat completions, tool calls, vision on Qwen) |
+| `http://127.0.0.1:18081/v1` | Secondary deep-reasoning LLM in `re` mode (`Qwen3.8-27B-Q8_0`) |
 | `http://127.0.0.1:8188` | ComfyUI (Qwen-Image 2512, LTX-2.3 image→video) |
 | `http://127.0.0.1:8189` | Natural speech for content-gen (Qwen3-TTS VoiceDesign: `POST /speak`) |
 
@@ -29,6 +30,7 @@ Only 128 GB is available, so the box runs one **mode** at a time:
 |---|---|---|
 | `content` *(boot default)* | Qwen4-35B-A3B + ComfyUI | Writing, summarising, JSON, reading photos, plus image/video generation (e.g. content-gen). `inkling` still works as its old name |
 | `qwen` | Qwen3.8-Flash-Next (262K context) | Coding agents: ~77 tok/s writing code, 1,660 tok/s reading prompts, working tool calls |
+| `re` *(alias: `dual-re`)* | Qwen4-35B-A3B Q8_0 (:18080, 262K) + Qwen3.8-27B Q8_0 (:18081, 131K) | Dual-model reverse engineering & security research: fast MoE agent + dense 27B deep reasoner loaded side-by-side (~88 GB) |
 | `video` | ComfyUI alone | LTX-2.3 video clips, which need ~110 GB |
 
 ## Add this PC (Windows or Linux/macOS)
@@ -73,7 +75,9 @@ known host's key ever changes).
 ```text
 strix status              tunnel, mode, memory, what's answering
 strix qwen                switch to Qwen for coding; waits until it answers (~90 s)
+strix re                  switch to dual-RE mode: Qwen4 Q8_0 (:18080) + Qwen3.8-27B Q8_0 (:18081)
 strix code                ...then open opencode on Qwen in the current folder
+strix re-code             ensure dual-RE mode, then open opencode on Qwen4 Q8_0 (with 27B via /models)
 strix code run "…"        one-shot opencode prompt on Qwen
 strix content             back to the default mode (Qwen4 + ComfyUI; old name: inkling)
 strix video               ComfyUI alone
