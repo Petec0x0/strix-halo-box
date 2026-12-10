@@ -10,9 +10,14 @@ run(){ log "running $*"
   podman run --rm --userns=keep-id --security-opt label=disable \
     -e HOME=$HOME -e HF_HUB_DISABLE_XET=1 -e HF_XET_HIGH_PERFORMANCE=0 -e HF_HUB_DISABLE_PROGRESS_BARS=1 \
     -v $HOME:$HOME -w $HOME $IMG bash -c "$*" >>"$LOG" 2>&1 || { log "FAILED: $*"; exit 1; }; }
-# 1) Image: Qwen-Image 2512 BF16 + Lightning 4-step LoRA  (~51 GB, benchmarked 75 s @1328^2)
+# 1) Image: Qwen-Image 2512 BF16 + Lightning 4-step LoRA  (~51 GB), then an fp8 copy of it
 run /opt/get_qwen_image.sh 1 bf16
 run /opt/get_qwen_image.sh 3
+# fp8 copy (20 GB): content-gen loads it as fp8, so images fit next to the LLM in content
+# mode (the bf16 file needs ~40 GB, about twice that while loading, and ran out of memory).
+D=~/comfy-models/diffusion_models
+[ -f $D/qwen_image_2512_fp8_e4m3fn.safetensors ] ||
+  run "/opt/venv/bin/python ~/strix-setup/to-fp8.py $D/qwen_image_2512_bf16.safetensors $D/qwen_image_2512_fp8_e4m3fn.safetensors"
 touch ~/strix-setup/comfy-image.done; log "IMAGE MODELS DONE"
 # 2) Video: LTX-2.3 22B distilled BF16, no LoRA  (~57 GB)
 run /opt/get_ltx2.sh bf16-common

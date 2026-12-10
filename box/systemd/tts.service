@@ -1,0 +1,21 @@
+[Unit]
+Description=Natural speech (Qwen3-TTS VoiceDesign) for content-gen on 127.0.0.1:8189
+After=network-online.target
+# Qwen mode needs the whole box; video mode stops this too (llm-switch.sh).
+Conflicts=gufo-qwen.service
+
+[Service]
+ExecStartPre=-/usr/bin/podman rm -f tts
+ExecStart=/usr/bin/podman run --rm --init --name tts \
+  --device /dev/kfd --device /dev/dri --group-add keep-groups --ipc=host \
+  --security-opt label=disable --security-opt seccomp=unconfined \
+  -e HOME=%h -e PYTHONUNBUFFERED=1 -v %h:%h -p 127.0.0.1:8189:8189 \
+  docker.io/kyuz0/amd-strix-halo-comfyui:latest \
+  %h/tts-env/bin/python %h/strix-setup/tts-server.py
+ExecStop=/usr/bin/podman stop -t 15 tts
+SuccessExitStatus=137 143
+Restart=on-failure
+RestartSec=20
+
+[Install]
+WantedBy=default.target

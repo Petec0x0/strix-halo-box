@@ -9,6 +9,7 @@ ExecStart=/usr/bin/podman run --rm --init --name comfyui \
   --device /dev/kfd --device /dev/dri --group-add keep-groups --ipc=host \
   --security-opt label=disable --security-opt seccomp=unconfined \
   -e HOME=%h -v %h:%h -p 127.0.0.1:8188:8188 \
+  -v %h/strix-setup/comfy-nodes/strix_fixes:/opt/ComfyUI/custom_nodes/strix_fixes:ro \
   docker.io/kyuz0/amd-strix-halo-comfyui:latest \
   bash -c '/opt/set_extra_paths.sh && cd /opt/ComfyUI && exec /opt/venv/bin/python main.py --listen 0.0.0.0 --port 8188 --output-directory %h/comfy-outputs --gpu-only --bf16-vae'
 ExecStop=/usr/bin/podman stop -t 15 comfyui

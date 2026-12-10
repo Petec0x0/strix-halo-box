@@ -19,6 +19,7 @@ client the same two ports appear:
 |---|---|
 | `http://127.0.0.1:18080/v1` | The loaded LLM (OpenAI-compatible: chat completions, tool calls, vision on Qwen) |
 | `http://127.0.0.1:8188` | ComfyUI (Qwen-Image 2512, LTX-2.3 image→video) |
+| `http://127.0.0.1:8189` | Natural speech for content-gen (Qwen3-TTS VoiceDesign: `POST /speak`) |
 
 ## What the box can run
 
@@ -78,6 +79,7 @@ strix content             back to the default mode (Qwen4 + ComfyUI; old name: i
 strix video               ComfyUI alone
 strix tunnel [start|stop] the background tunnel (any command starts it)
 strix opencode-config     the provider block, to use the box's models in any opencode session
+strix delete-files <sha256>…  delete the box's copies of these files (content-gen's Delete button)
 ```
 
 - **The tunnel runs in the background** and reconnects after sleep, Wi-Fi

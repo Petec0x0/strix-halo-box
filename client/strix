@@ -10,6 +10,7 @@
 #                             (strix code run "msg" for a one-shot prompt)
 #   strix tunnel [start|stop|status]
 #   strix opencode-config     print the opencode provider block for your global config
+#   strix delete-files <sha256>...  delete the box's copies of these files (content-gen)
 #   add --force to switch even while ComfyUI is rendering (kills that job)
 #
 # Settings: ~/.config/strix/config (written by client/install.sh), overridden
@@ -107,7 +108,7 @@ tunnel_run() {   # the background loop started by tunnel_start
   while true; do
     echo "[$(date '+%F %T')] connecting to $BOX_USER@$BOX_HOST"
     ssh -N -i "$KEY" -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 \
-        -o ServerAliveCountMax=3 -L 18080:127.0.0.1:18080 -L 8188:127.0.0.1:8188 \
+        -o ServerAliveCountMax=3 -L 18080:127.0.0.1:18080 -L 8188:127.0.0.1:8188 -L 8189:127.0.0.1:8189 \
         "$BOX_USER@$BOX_HOST" &
     wait $! || true
     echo "[$(date '+%F %T')] tunnel dropped, retrying in 5 s"
@@ -214,5 +215,9 @@ case "$cmd" in
     esac ;;
   tunnel-run) need_conf; tunnel_run ;;
   opencode-config) echo '"provider":'; opencode_provider ;;
-  *) sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//' ;;
+  delete-files)
+    [ $# -gt 0 ] || die "usage: strix delete-files <sha256> [<sha256> ...]"
+    for h in "$@"; do [[ "$h" =~ ^[0-9a-f]{64}$ ]] || die "not a sha256: $h"; done
+    box "~/strix-setup/delete-outputs.sh $*" ;;
+  *) sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//' ;;
 esac

@@ -29,6 +29,7 @@ The repo's `box/` folder has everything needed to rebuild it:
 | `box/systemd/` | The user services (installed to `~/.config/systemd/user/`) |
 | `box/scripts/llm-switch.sh` | Switches what's loaded: `content` / `qwen` / `video` / `status` (installed to `~/strix-setup/`) |
 | `box/scripts/download-*.sh` | Pinned, SHA256-checked model downloads that can be resumed |
+| `box/scripts/tts-server.py` | The speech server behind `tts.service` (voice described in words, emotion per line) |
 | `box/scripts/bench-llm.py` | Prefill / generation speed benchmark for the LLM server |
 
 ## What runs, and what fits
@@ -40,9 +41,9 @@ active):
 
 | Mode | Loaded | Memory | Used for |
 |---|---|---|---|
-| `content` *(boot default; old name `inkling`)* | Qwen4-35B-A3B (llama.cpp, :18080) + ComfyUI (:8188) with Qwen-Image | ~113 GB at peak | Text + JSON + reading photos + making images, e.g. content-gen (opencode model `strix/Qwen4-35B-A3B`) |
+| `content` *(boot default; old name `inkling`)* | Qwen4-35B-A3B (llama.cpp, :18080) + ComfyUI (:8188) with Qwen-Image (fp8) + natural speech (tts, :8189) | ~79 GB at peak, + ~8 GB while speaking | Text + JSON + reading photos + making images, e.g. content-gen (opencode model `strix/Qwen4-35B-A3B`) |
 | `qwen` | Qwen3.8-Flash-Next (Gufo, :18080) only | ~115 GB | Coding agents (`strix code`, opencode model `strix/Qwen3.8-Flash-Next-UD-Q4_K_XL`) |
-| `video` | ComfyUI only, running LTX-2.3 | peaks ~110 GB | Video clips (content-gen `--animate` switches to it and back by itself) |
+| `video` | ComfyUI only, running LTX-2.3 (tts stopped too) | peaks ~110 GB | Video clips (content-gen `--animate` switches to it and back by itself) |
 
 Both LLMs serve on the same port, so tunnels and client configs never change.
 A request for a model that isn't loaded gets HTTP 404 `model_not_found`.
@@ -52,6 +53,7 @@ A request for a model that isn't loaded gets HTTP 404 `model_not_found`.
 | `llama-qwen4` | Qwen4-35B-A3B Q4_K_M (ggml-org) + MTP + vision, 131K context; kyuz0 `rocm-10.0` llama.cpp image pinned to build 13004 | Enabled at boot. Loads in ~10 s |
 | `gufo-qwen` | Qwen3.8-Flash-Next UD-Q4_K_XL + MTP + vision, 262K context | Not enabled at boot. Loads in ~68 s |
 | `comfyui` | `amd-strix-halo-comfyui:latest`; models in `~/comfy-models` | Enabled at boot. Outputs go to `~/comfy-outputs` |
+| `tts` | Qwen3-TTS 12Hz 1.7B VoiceDesign (`~/tts-models`, `box/scripts/download-tts.sh`) in the ComfyUI image with the `~/tts-env` venv (qwen-tts, transformers 4.57.3) | Enabled at boot; stopped in qwen and video mode. `POST /speak {text, voice, style, seed}` → WAV. Loads the model on first use, drops it after 15 min idle |
 | `comfy-cleanup.timer` | — | Deletes ComfyUI outputs older than 14 days (clients download their own copies) |
 | `llm-download`, `qwen4-download`, `comfy-download` | — | One-off downloads. They skip themselves once `~/strix-setup/*.done` exists |
 
@@ -62,7 +64,7 @@ A request for a model that isn't loaded gets HTTP 404 `model_not_found`.
 | Inkling-2-Mini (content mode until 6 Dec): prefill @12K tokens / generation | 2,111 tok/s / 79–88 tok/s (≈58 for creative writing) |
 | Qwen4-35B-A3B on llama.cpp (content mode since 6 Dec): prefill @12K / generation | 1,143 tok/s (10.7 s to first token) / ~51 tok/s |
 | Qwen3.8-Flash-Next: prefill @12K / code generation | 1,661 tok/s / ~77 tok/s (43–51 for prose; published: 1,739 / 59) |
-| Qwen-Image 2512 + 4-step Lightning LoRA, 768×1344 | 12–13 s per image warm; 46 s for the first one after a restart |
+| Qwen-Image 2512 + 4-step Lightning LoRA, 768×1344 | fp8 (what content-gen uses since 7 Dec): ~15 s per image warm, ~33 s for the first; bf16: 12–13 s / 46–56 s |
 | LTX-2.3 22B distilled, image→video with sound, 768×1344 | 4 s clip in 288 s; 8 s clip (longest narration) in 1,372 s — time grows faster than length; peak ~109–110 GB either way |
 | content-gen `video`, all local | 60 s drama ~9 min, 30 s story ~3 min (Qwen4); ~8 min more with `--animate 1` (a 4 s opening scene) |
 
@@ -93,7 +95,14 @@ content-gen's photo tools no longer send pictures to Gemini.
   answers HTTP 400). content-gen falls back to the nearest level.
 - **Gufo 0.40 has a Qwen4 loader** but only takes the bundle it pins (Unsloth
   UD-Q4_K_XL + a BF16 vision file, 39 GB): it refuses ggml-org's Q8_0 vision
-  file. `download-qwen4.sh gufo` fetches that bundle, to compare speeds.
+  file. `download-qwen4.sh gufo` fetches that bundle.
+- **Gufo vs llama.cpp (6 Dec), same prompts, same box:** Gufo writes at 82–97 tok/s
+  (llama.cpp 54–60), reads a 16K-token prompt in 5.4 s (15.0 s), describes a
+  picture in 2.5 s (4.3 s); all answers correct on both. But it holds **41 GB**
+  (llama.cpp 29 GB), and with ComfyUI beside it a 60 s drama got down to 4.4 GB
+  of free memory. **Content mode stays on llama.cpp:** in content-gen the writer
+  is a small share of the time (pictures and voices are most of it), and the
+  memory is what ComfyUI needs.
 
 ### Qwen3.8-Flash-Next at deep context (5 Dec 2026)
 
@@ -172,6 +181,10 @@ box would use `ANIMATE_BEFORE_CMD=~/strix-setup/llm-switch.sh video` and
    reboots. Follow progress with `tail -f ~/strix-setup/download-*.log`.
 4. When `~/strix-setup/llm-download.done`, `qwen4-ggml-download.done` and
    `comfy-download.done` all exist, run `~/strix-setup/llm-switch.sh content`.
+5. Optional, for dramas whose characters keep the same face in every shot:
+   `setsid nohup bash ~/strix-setup/download-edit.sh > ~/download-edit.log 2>&1 < /dev/null &`
+   (Qwen-Image-Edit 2511 with the 4-step Lightning speed-up merged in, fp8, 20.4 GB,
+   SHA-256 checked; ~3.5 h on the MiFi). content-gen uses it as soon as ComfyUI lists it.
 
 ## Things we learned the hard way
 
@@ -181,6 +194,15 @@ box would use `ANIMATE_BEFORE_CMD=~/strix-setup/llm-switch.sh video` and
   flag, ComfyUI's own memory is 2.3 GB and the first image loads in 46 s
   instead of 86 s. We saw none of the ">64 GB mmap is slow" problem with
   these models.
+- **Qwen-Image in bf16 ran out of memory next to Qwen4 (7 Dec).** Loading the
+  39 GB file, ComfyUI held ~42 GB of RAM *and* the GPU copy, with Qwen4's 29 GB
+  beside it: the kernel killed ComfyUI on the first picture of a story. content-gen
+  now uses an fp8 copy (`to-fp8.py`: the transformer blocks' weight matrices to
+  fp8, the rest bf16; 20 GB, made from the bf16 file in 20 s) and asks ComfyUI to
+  keep it in fp8 (`weight_dtype: fp8_e4m3fn` -- with "default" ComfyUI quietly
+  expands fp8 back to bf16 because the GPU has no fp8 maths). Content mode then
+  peaks at 79 GB with 40 GB free (bf16: 113 GB, 4–12 GB free), at ~15 s per
+  picture instead of ~13.5 s, with no visible loss.
 - **`--cache-none --disable-smart-memory` (also kyuz0 defaults) reload ~48 GB for every image**:
   81 s per image instead of 13 s. We removed both.
 - **kyuz0's Qwen-Image 4-step workflow loads the *Edit* model's Lightning LoRA.**
@@ -211,6 +233,21 @@ box would use `ANIMATE_BEFORE_CMD=~/strix-setup/llm-switch.sh video` and
 - **LTX-2.3's workflows are published only in ComfyUI's editor format.** The API
   version in content-gen's `pipeline/workflows/` was exported with ComfyUI's
   own frontend (`app.graphToPrompt()`).
+- **LTX-2.3 burned garbled fake subtitles into talking shots.** The distilled graph
+  samples at cfg 1, where ComfyUI never runs the negative prompt, so "subtitles,
+  text" there did nothing. Worse, the positive prompt's "No text, subtitles or
+  captions on screen." and "lips moving clearly with the words" *caused* it.
+  Measured with the same shot and seed: with that wording, text appeared in 2 of 2
+  runs. Without it, 0 of 4 runs had text, with or without NAG. content-gen now keeps
+  every mention of text out of the prompt. As a second guard it routes the
+  negative prompt through the **Strix LTX NAG** node (Normalized Attention
+  Guidance) in `box/comfy-nodes/strix_fixes`. Within the single cfg-1 pass, that
+  node steers the video's text cross-attention away from the negative prompt, at
+  about the same speed. ComfyUI's built-in `NAGuidance` patches a self-attention
+  hook LTX never calls. KJNodes' `LTX2_NAG` skips LTX-2.3's adaLN modulation of
+  the prompt. Strix LTX NAG follows the model's own path for both prompts.
+  After editing `strix_fixes`, copy it to `~/strix-setup/comfy-nodes/strix_fixes/`
+  and run `systemctl --user restart comfyui`.
 - **Gufo refuses requests over 8 MiB** (`--max-request-bytes`, default 8388608) with
   HTTP 413 `payload_too_large`, before it reads them. Opencode sessions with
   screenshots reach that long before the context fills. The last accepted

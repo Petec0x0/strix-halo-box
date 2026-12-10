@@ -20,6 +20,9 @@
                               (strix code run "msg" for a one-shot prompt)
     strix tunnel [start|stop|status]
     strix opencode-config     print the opencode provider block for your global config
+    strix delete-files <sha256>...
+                              delete the box's copies of these files (ComfyUI outputs
+                              and uploads, matched by content); content-gen uses this
 
   Add -Force to switch even while ComfyUI is rendering (it would kill that job).
   Settings: ~\.config\strix\config (written by client\install.ps1), overridden by
@@ -144,7 +147,7 @@ function Invoke-TunnelLoop {   # runs hidden, started by Start-Tunnel
     while ($true) {
         Add-Content $LogFile "[$(Get-Date -Format s)] connecting to $BoxUser@$BoxHost"
         & ssh -N -i $Key -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 `
-            -o ServerAliveCountMax=3 -L 18080:127.0.0.1:18080 -L 8188:127.0.0.1:8188 "$BoxUser@$BoxHost" 2>&1 |
+            -o ServerAliveCountMax=3 -L 18080:127.0.0.1:18080 -L 8188:127.0.0.1:8188 -L 8189:127.0.0.1:8189 "$BoxUser@$BoxHost" 2>&1 |
             ForEach-Object { Add-Content $LogFile "[$(Get-Date -Format s)] ssh: $_" }   # plain text, not PS error records
         Add-Content $LogFile "[$(Get-Date -Format s)] tunnel dropped (exit $LASTEXITCODE), retrying in 5 s"
         Start-Sleep -Seconds 5
@@ -264,5 +267,12 @@ switch ($cmd) {
     }
     'tunnel-run' { Assert-Configured; Invoke-TunnelLoop }
     'opencode-config' { Write-Output '"provider":'; Write-Output (Get-OpencodeProvider) }
+    'delete-files' {
+        $hashes = @($rest | ForEach-Object { "$_".ToLower() })
+        if ($hashes.Count -eq 0 -or ($hashes | Where-Object { $_ -notmatch '^[0-9a-f]{64}$' })) {
+            throw "usage: strix delete-files <sha256> [<sha256> ...]"
+        }
+        Invoke-Box ("~/strix-setup/delete-outputs.sh " + ($hashes -join ' ')) | Write-Output
+    }
     default      { Get-Help $PSCommandPath -Detailed | Out-Host }
 }
